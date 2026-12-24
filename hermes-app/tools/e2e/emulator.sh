@@ -23,8 +23,14 @@ await Waiting 60; shot 6-waiting
 adb shell input keyevent KEYCODE_HOME; adb shell input keyevent KEYCODE_SLEEP; sleep 5
 [ "$(phase)" = "phase: Waiting" ] && say "PASS still listening with the screen off" || { say "FAIL stopped listening with the screen off"; ok=1; }
 adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; sleep 1
-open --ez talk true
-await Talking 60; shot 7-call
+for f in "ordinary:hey mum how are you going, I bought a hermes bag yesterday" "wake:hey hermes"; do
+  espeak-ng -v en-gb -s 150 -w /tmp/a.wav "${f#*:}"; ffmpeg -v error -y -i /tmp/a.wav -af "adelay=500,apad=pad_dur=1" -ar 16000 -ac 1 -f s16le "/tmp/${f%%:*}.raw"
+  adb push "/tmp/${f%%:*}.raw" /data/local/tmp/ >/dev/null; adb shell "run-as $pkg cp /data/local/tmp/${f%%:*}.raw files/"
+done
+open --es hear ordinary.raw; sleep 12
+adb logcat -d -s HermesGlasses:I | grep -q "phase: Connecting" && { say "FAIL woke up on ordinary talk"; ok=1; } || say "PASS ignores ordinary talk"
+open --es hear wake.raw
+await Talking 60 && say "PASS heard Hey Hermes"; shot 7-call
 for _ in $(seq 400); do grep -q DONE "$out/results.txt" && break; sleep 1; done
 shot 8-after-call
 wait $voice || ok=1

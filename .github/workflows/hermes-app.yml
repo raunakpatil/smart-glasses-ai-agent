@@ -24,7 +24,11 @@ jobs:
         with: { python-version: "3.14", allow-prereleases: true }
       # Keeps the same signing key between builds, so a new version installs over the old one.
       - uses: actions/cache@v4
-        with: { path: ~/.android/debug.keystore, key: hermes-debug-keystore }
+        with: { path: ~/hermes-signing, key: hermes-signing-key }
+      - run: |
+          mkdir -p ~/hermes-signing
+          [ -f ~/hermes-signing/app.p12 ] || keytool -genkeypair -keystore ~/hermes-signing/app.p12 -storetype PKCS12 -storepass android -alias app -keyalg RSA -keysize 3072 -validity 18000 -dname "CN=Hermes Glasses"
+          echo "HERMES_KEYSTORE=$HOME/hermes-signing/app.p12" >> "$GITHUB_ENV"
       - uses: actions/cache@v4
         with: { path: hermes-app/app/src/main/assets, key: "${{ env.MODEL }}" }
       - name: Wake phrase model
@@ -67,6 +71,7 @@ jobs:
         with: { name: apks, path: apks }
       - run: |
           pip install -q aiohttp aiortc
+          sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2

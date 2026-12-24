@@ -251,6 +251,11 @@ class HermesChat(private val http: OkHttpClient, private val url: String) {
         socket = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { ready.complete(Unit) }
             override fun onMessage(webSocket: WebSocket, text: String) { runCatching { receive(JSONObject(text)) } }
+            // Hermes hanging up only counts as closed once this side answers, which would otherwise take a failed ping.
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(1000, null)
+                fail("Hermes closed the connection.")
+            }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = fail("Hermes closed the connection.")
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 ready.completeExceptionally(HermesError("Can't open a Hermes chat: ${response?.code ?: t.message}"))

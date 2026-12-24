@@ -51,8 +51,14 @@ class WakeWord(private val context: Context, private val word: String, private v
             mic.startRecording()
             if (!stopped.get()) onReady()
             val buffer = ByteArray(CHUNK)
+            val recording = testAudio?.inputStream()
+            testAudio = null
             while (!stopped.get() && !woke) {
                 val n = mic.read(buffer, 0, buffer.size)
+                if (recording != null) { // test builds: the recording first, then silence
+                    val got = recording.read(buffer)
+                    buffer.fill(0, maxOf(got, 0), buffer.size)
+                }
                 if (n < 0) throw IllegalStateException("The microphone stopped ($n).")
                 if (n > 0 && recognizer.acceptWaveForm(buffer, n)) woke = isWake(recognizer.result, word)
             }
@@ -70,6 +76,8 @@ class WakeWord(private val context: Context, private val word: String, private v
         private const val ASSET = "wake-model"
         private const val CONFIDENCE = 0.45
         val CALLS = listOf("hey", "hi", "hello", "ok", "okay")
+        /** A recording to hear instead of the microphone. Only ever set by the emulator tests. */
+        @Volatile var testAudio: File? = null
         @Volatile private var loaded: Model? = null
 
         fun grammar(word: String) = (CALLS.map { "$it $word" } + word + "[unk]").joinToString(",", "[", "]") { "\"$it\"" }

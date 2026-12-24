@@ -4,10 +4,12 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +26,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.io.File
 import android.provider.Settings as AndroidSettings
 
 /** What the screens can do. */
@@ -63,7 +66,8 @@ class MainActivity : ComponentActivity() {
     private val askCamera = registerForActivityResult(Wearables.RequestPermissionContract()) { version++ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        val clear = SystemBarStyle.dark(Color.TRANSPARENT) // light clock and battery icons on the dark background
+        enableEdgeToEdge(clear, clear)
         super.onCreate(savedInstanceState)
         intent.getStringExtra("tab")?.let { name -> Tab.entries.firstOrNull { it.name == name }?.let { tab = it } }
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) forTests(intent)
@@ -101,7 +105,10 @@ class MainActivity : ComponentActivity() {
             store["expires"] = "99999999999"
         }
         if (intent.getBooleanExtra("wake", false)) app.settings.setWake(true)
-        if (intent.getBooleanExtra("talk", false)) CallService.talk(this)
+        intent.getStringExtra("hear")?.let {
+            WakeWord.testAudio = File(filesDir, it)
+            CallService.listen(this)
+        }
     }
 
     override fun onResume() {

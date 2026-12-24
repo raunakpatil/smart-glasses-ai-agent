@@ -74,7 +74,8 @@ async def first(ch, replies, notes):
         r = await ask(ch, replies, 4, "Turn the TV off"); check("TV not paired is explained", "isn't connected" in r, r)
         for ws in list(sockets): await ws.close()
         await asyncio.sleep(1)
-        r = await ask(ch, replies, 5, "Tell me a joke"); check("recovers from a dropped Hermes line", r.startswith("Fake answer"), r)
+        began = time.time(); r = await ask(ch, replies, 5, "Tell me a joke"); took = time.time() - began
+        check("recovers quickly from a dropped Hermes line", r.startswith("Fake answer") and took < 9, f"{r} {took:.0f}s")
         r = await ask(ch, replies, 6, "ಕನ್ನಡ " * 3); check("long Kannada answer arrives whole", r == KANNADA, f"{len(r)} letters")
         check("microphone sound reaches the voice", audio > 100, f"{audio} frames")
         r = await ask(ch, replies, 7, "Switch to translator mode"); check("mode switch is confirmed", r.startswith("Translator mode"), r)

@@ -20,6 +20,11 @@ android {
         ndk { abiFilters += (findProperty("abi") as String? ?: "arm64-v8a") }
     }
 
+    // The build server keeps one key, so a new version installs over the old one. Elsewhere Android's own test key is used.
+    System.getenv("HERMES_KEYSTORE")?.let { path ->
+        signingConfigs.getByName("debug") { storeFile = file(path); storePassword = "android"; keyAlias = "app"; keyPassword = "android" }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false // the Meta and Vosk libraries use reflection

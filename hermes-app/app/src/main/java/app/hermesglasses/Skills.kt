@@ -2,17 +2,17 @@ package app.hermesglasses
 
 /** How Hermes should behave. [briefing] goes to the voice when a call starts and to Hermes with every question. */
 enum class Mode(val label: String, val hint: String, val briefing: String) {
-    Assistant("Assistant", "Everyday help", ""),
+    Assistant("Assistant", "Answers, web search, your phone and TV", ""),
     Translator("Translator", "Kannada, English, Hindi and more",
         "TRANSLATOR MODE. Translate what is said. Between Kannada and English, say the other language. If the user names a language, " +
             "translate into that one. Say only the translation, with no explanation, unless asked."),
-    Games("Games", "Chess, cards and board games",
+    Games("Game", "Chess moves, card odds, rules referee",
         "GAMES MODE. Help with chess, cards and board games. When there is a photo, read the board or cards from it, say what you see in a " +
             "few words so mistakes are caught, then give one best move and a short reason. If the photo is unclear, say so and ask for another."),
-    Cooking("Cooking", "One step at a time",
+    Cooking("Cooking", "Step-by-step recipes, swaps and timers",
         "COOKING MODE. Guide the user one short step at a time and wait for 'next'. Give amounts and times clearly. Mention food safety and " +
             "allergens when they matter. Offer a timer when a step needs waiting."),
-    Interview("Interview practice", "A mock interview with feedback",
+    Interview("Interview practice", "Mock interviews with spoken feedback",
         "INTERVIEW PRACTICE MODE. Play a friendly interviewer. Ask one question at a time, listen, then give one strength and one thing to " +
             "improve before the next question. Ask first which role it is for. This is practice only; don't feed answers during a real interview."),
     Fitness("Workout", "Counting, pacing and motivation",
@@ -20,7 +20,9 @@ enum class Mode(val label: String, val hint: String, val briefing: String) {
             "tell them to stop and get it checked."),
     Tour("Tour guide", "Stories about where you are",
         "TOUR GUIDE MODE. Tell short, true, lively stories about the places and things the user sees or asks about. Say when you aren't sure."),
-    Focus("Focus", "Very short answers",
+    Coding("Coding", "A hands-free thinking partner for code",
+        "CODING MODE. Be a thinking partner for code: ask what matters, name the likely cause first, and describe code in words instead of reading it out."),
+    Focus("Focus", "Very short answers, no small talk",
         "FOCUS MODE. Answer in ten words or fewer. No small talk."),
 }
 
@@ -62,16 +64,18 @@ object Skills {
         return null
     }
 
-    private const val NAME = "(?: hermes)?"
+    private const val NAMES = "(?:hermes|kish|keesh|quiche|kesh)" // how the voice tends to spell it
+    private const val NAME = "(?: $NAMES)?"
+    private val CALLED = Regex("^(?:hey |hi |ok |okay )?$NAMES ")
     private val BYE = Regex("^(?:ok |okay |sari |thanks |thank you |alright )*(?:bye|bye bye|goodbye|good bye|good night|stop listening|go to sleep|that's all|that is all|nothing else|saaku|saku|ಸಾಕು|ಬೈ|ಆಯ್ತು ಬೈ)$NAME(?: bye| thanks| thank you| for now)*$")
 
     /** Only a whole goodbye counts, so "how do I say goodbye in Kannada" doesn't end the call. */
-    private fun isGoodbye(t: String) = BYE.matches(t.removePrefix("hey hermes ").removePrefix("hermes "))
+    private fun isGoodbye(t: String) = BYE.matches(t.replace(CALLED, ""))
 
     private val MODE_NAMES = listOf(
         Mode.Translator to "translat(?:or|e|ion)", Mode.Games to "(?:game|games|chess|gaming)", Mode.Cooking to "(?:cooking|cook|kitchen|recipe)",
         Mode.Interview to "(?:interview|interview practice|practice interview|mock interview)", Mode.Fitness to "(?:workout|fitness|gym|exercise)",
-        Mode.Tour to "(?:tour|tour guide|guide|tourist)", Mode.Focus to "(?:focus|quiet|short)", Mode.Assistant to "(?:normal|assistant|regular|default)",
+        Mode.Coding to "(?:coding|code|programming)", Mode.Tour to "(?:tour|tour guide|guide|tourist)", Mode.Focus to "(?:focus|quiet|short)", Mode.Assistant to "(?:normal|assistant|regular|default)",
     ).map { (m, w) -> m to Regex("(?:\\b$w mode\\b)") }
 
     private fun mode(t: String): Mode? {
@@ -124,7 +128,7 @@ object Skills {
     }
 
     private val NAVIGATE = Regex("\\b(?:navigate to|directions to|take me to|give me directions to|start navigation to) (.{2,80})$")
-    private val PLAY = Regex("^(?:hey hermes |hermes )?(?:please |can you |could you )*(?:play|put on) (.{2,80})$")
+    private val PLAY = Regex("^(?:(?:hey |hi |ok |okay )?$NAMES )?(?:please |can you |could you )*(?:play|put on) (.{2,80})$")
 
     private fun play(t: String): String? {
         val what = PLAY.find(t)?.groupValues?.get(1)?.trim() ?: return null

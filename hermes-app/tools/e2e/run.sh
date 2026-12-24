@@ -17,4 +17,5 @@ for _ in $(seq 60); do curl -sf http://hermes.test:9120/api/status >/dev/null &&
 curl -s http://hermes.test:9120/api/status >/dev/null || { tail -30 gateway.log >&2; exit 1; }
 echo "HERMES_E2E=http://hermes.test:9120"
 echo "HERMES_E2E_LOGIN=$here/login.py"
+echo "HERMES_E2E_HOME=$HERMES_HOME"
 echo "HERMES_E2E_PW=$pw"

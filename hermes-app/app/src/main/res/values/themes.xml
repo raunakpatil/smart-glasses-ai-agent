@@ -1,5 +1,5 @@
 <resources>
     <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/plum</item>
+        <item name="android:windowBackground">@color/page</item>
     </style>
 </resources>

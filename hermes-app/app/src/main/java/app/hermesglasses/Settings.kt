@@ -6,7 +6,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 
-enum class WakePhrase(val label: String, val word: String) {
+/** [alike]: words that sound close. Listening for them too stops "hey kids" from waking the app. */
+enum class WakePhrase(val label: String, val word: String, val alike: List<String> = emptyList()) {
+    Kish("Hey Kish", "kish", listOf("keith", "chris", "kids", "kick", "keys", "cash", "fish")),
     Hermes("Hey Hermes", "hermes"), Computer("Hey Computer", "computer"), Jarvis("Hey Jarvis", "jarvis")
 }
 
@@ -28,10 +30,15 @@ class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val _mode = MutableStateFlow(read("mode", Mode.Assistant))
     private val _wake = MutableStateFlow(prefs.getBoolean("wake", false))
-    private val _phrase = MutableStateFlow(read("phrase", WakePhrase.Hermes))
-    private val _tvHost = MutableStateFlow(prefs.getString("tv", "").orEmpty())
+    private val _phrase = MutableStateFlow(read("phrase", WakePhrase.Kish))
     private val _language = MutableStateFlow(read("language", Language.Bengaluru))
     private val _ear = MutableStateFlow(read("ear", Ear.Glasses))
+    private val _name = MutableStateFlow(prefs.getString("name", "").orEmpty())
+    private val _ready = MutableStateFlow(prefs.getBoolean("ready", false))
+    /** What Kish calls the user. */
+    val name: StateFlow<String> = _name
+    /** Whether the first-run steps are done. */
+    val ready: StateFlow<Boolean> = _ready
     val mode: StateFlow<Mode> = _mode
     val language: StateFlow<Language> = _language
     /** Which microphone waits for the wake phrase. */
@@ -39,20 +46,26 @@ class Settings(context: Context) {
     /** Whether the app waits for the wake phrase. */
     val wake: StateFlow<Boolean> = _wake
     val phrase: StateFlow<WakePhrase> = _phrase
-    val tvHost: StateFlow<String> = _tvHost
 
     fun setMode(m: Mode) { _mode.value = m; prefs.edit().putString("mode", m.name).apply() }
     fun setWake(on: Boolean) { _wake.value = on; prefs.edit().putBoolean("wake", on).apply() }
     fun setPhrase(p: WakePhrase) { _phrase.value = p; prefs.edit().putString("phrase", p.name).apply() }
     fun setLanguage(l: Language) { _language.value = l; prefs.edit().putString("language", l.name).apply() }
     fun setEar(e: Ear) { _ear.value = e; prefs.edit().putString("ear", e.name).apply() }
-    fun setTvHost(h: String) { _tvHost.value = h.trim(); prefs.edit().putString("tv", h.trim()).apply() }
+    fun setName(n: String) { _name.value = n.trim(); prefs.edit().putString("name", n.trim()).apply() }
+    fun setReady() { _ready.value = true; prefs.edit().putBoolean("ready", true).apply() }
 
     private inline fun <reified T : Enum<T>> read(name: String, otherwise: T): T =
         enumValues<T>().firstOrNull { it.name == prefs.getString(name, null) } ?: otherwise
 }
 
-enum class Phase { Off, Preparing, Waiting, Connecting, Talking, Thinking, Ending }
+enum class Phase {
+    Off, Preparing, Waiting, Connecting, Talking, Speaking, Thinking, Ending;
+    val inCall get() = this !in listOf(Off, Preparing, Waiting)
+}
+
+/** Whether the user's Hermes answers. */
+enum class Link { Connecting, Online, Offline }
 
 data class Line(val who: Who, val text: String)
 enum class Who { You, Hermes, App }

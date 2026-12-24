@@ -57,12 +57,12 @@ private fun explain(error: DeviceSessionError?): CameraException {
     val meta = deviceId?.let { Wearables.devicesMetadata[it]?.value }
     return when (error) {
         DeviceSessionError.DAT_APP_ON_THE_GLASSES_UPDATE_REQUIRED, DeviceSessionError.INSUFFICIENT_SDK_VERSION ->
-            CameraException("The glasses need a software update before Hermes Glasses can use the camera. Tap Update glasses.", needsGlassesUpdate = true)
+            CameraException("The glasses need a software update before Kish can use the camera. Tap Update glasses.", needsGlassesUpdate = true)
         DeviceSessionError.CAPABILITY_DENIED ->
-            CameraException("Camera access isn't allowed in Meta AI app. Open Setup and tap Allow camera.")
+            CameraException("Camera access isn't allowed in Meta AI app. Open Devices and tap Allow camera.")
         DeviceSessionError.NO_ELIGIBLE_DEVICE -> when {
             Wearables.registrationState.value != RegistrationState.REGISTERED ->
-                CameraException("Hermes Glasses isn't connected to the Meta AI app. Open Setup and tap Connect glasses.")
+                CameraException("Kish isn't connected to the Meta AI app. Open Devices and tap Connect glasses.")
             Wearables.devices.value.isEmpty() ->
                 CameraException("No Ray-Ban Meta glasses detected in Meta AI app. Put them on and check Meta AI.")
             meta?.hingeState == HingeState.CLOSED ->
@@ -100,8 +100,8 @@ private class OpenCamera(
 )
 
 /**
- * Takes photos with the glasses' camera through Meta's Wearables SDK. The user first connects Hermes Glasses
- * to the Meta AI app (registration) and allows camera access; both are buttons on the Setup screen.
+ * Takes photos with the glasses' camera through Meta's Wearables SDK. The user first connects Kish
+ * to the Meta AI app (registration) and allows camera access; both are buttons on the Devices tab.
  *
  * Meta's SDK needs BLUETOOTH_SCAN to keep seeing the glasses. Without it the first session can work
  * and every later one fails with "The glasses aren't connected" while the link stays DISCONNECTED.
@@ -117,7 +117,7 @@ object GlassesCamera {
     private lateinit var appContext: Context
 
     private val _nearbyGranted = MutableStateFlow(true)
-    /** True when both BLUETOOTH_CONNECT and BLUETOOTH_SCAN are granted to Hermes Glasses. */
+    /** True when both BLUETOOTH_CONNECT and BLUETOOTH_SCAN are granted to Kish. */
     val nearbyGranted: StateFlow<Boolean> = _nearbyGranted
 
     /** The voice controller installs these so a camera handshake can briefly drop the glasses' call link. */
@@ -175,12 +175,12 @@ object GlassesCamera {
             try {
                 if (!nearbyPermissionsGranted()) {
                     throw CameraException(
-                        "Hermes Glasses needs the Nearby Devices permission to find and reconnect to the glasses. " +
-                            "Open Setup and tap Allow Nearby Devices."
+                        "Kish needs the Nearby Devices permission to find and reconnect to the glasses. " +
+                            "Open Devices and tap Allow Nearby Devices."
                     )
                 }
                 if (registration.value != RegistrationState.REGISTERED) {
-                    throw CameraException("Hermes Glasses isn't connected to the Meta AI app yet (Setup screen)")
+                    throw CameraException("Kish isn't connected to the Meta AI app yet (Devices tab)")
                 }
 
                 val open = reusableOrOpenCamera()
@@ -416,7 +416,7 @@ object GlassesCamera {
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
         val decoded = BitmapFactory.decodeByteArray(image, 0, image.size, BitmapFactory.Options().apply { inSampleSize = sample })
-            ?: throw CameraException("The glasses sent a photo Hermes Glasses couldn't read")
+            ?: throw CameraException("The glasses sent a photo Kish couldn't read")
 
         // The glasses send the sensor image as-is and record the camera's rotation in EXIF.
         // BitmapFactory ignores that tag, so a photo taken in portrait arrives landscape and

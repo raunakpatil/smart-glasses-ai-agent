@@ -18,7 +18,7 @@ import kotlin.concurrent.thread
  * The phrase must be said with "hey" (or hi / hello / ok): the name alone also turns up in ordinary speech.
  * tools/wake_check.py measures how reliably each phrase is heard.
  */
-class WakeWord(private val context: Context, private val word: String, private val source: Int,
+class WakeWord(private val context: Context, private val phrase: WakePhrase, private val source: Int,
     private val onReady: () -> Unit, private val onWake: () -> Unit, private val onError: (String) -> Unit) {
     private val stopped = AtomicBoolean(false)
     private var worker: Thread? = null
@@ -42,7 +42,7 @@ class WakeWord(private val context: Context, private val word: String, private v
     @SuppressLint("MissingPermission") // the service only starts once the microphone is allowed
     private fun listen() {
         val model = model(context)
-        val recognizer = Recognizer(model, RATE.toFloat(), grammar(word)).apply { setWords(true) }
+        val recognizer = Recognizer(model, RATE.toFloat(), grammar(phrase)).apply { setWords(true) }
         val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), CHUNK * 4)
         val mic = AudioRecord(source, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
         var woke = false
@@ -60,7 +60,7 @@ class WakeWord(private val context: Context, private val word: String, private v
                     buffer.fill(0, maxOf(got, 0), buffer.size)
                 }
                 if (n < 0) throw IllegalStateException("The microphone stopped ($n).")
-                if (n > 0 && recognizer.acceptWaveForm(buffer, n)) woke = isWake(recognizer.result, word)
+                if (n > 0 && recognizer.acceptWaveForm(buffer, n)) woke = isWake(recognizer.result, phrase.word)
             }
         } finally {
             runCatching { mic.stop() }
@@ -80,7 +80,7 @@ class WakeWord(private val context: Context, private val word: String, private v
         @Volatile var testAudio: File? = null
         @Volatile private var loaded: Model? = null
 
-        fun grammar(word: String) = (CALLS.map { "$it $word" } + word + "[unk]").joinToString(",", "[", "]") { "\"$it\"" }
+        fun grammar(phrase: WakePhrase) = ((listOf(phrase.word) + phrase.alike).flatMap { w -> CALLS.map { "$it $w" } + w } + "[unk]").joinToString(",", "[", "]") { "\"$it\"" }
 
         /** True when a recognised sentence has the wake word right after a calling word, heard clearly enough. */
         fun isWake(result: String, word: String): Boolean {

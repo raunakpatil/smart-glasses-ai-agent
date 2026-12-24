@@ -35,6 +35,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
+data class MemoryFact(val id: String, val text: String)
+data class AiModels(val voice: String, val voiceReady: Boolean, val thinking: String, val provider: String?)
+
 class HermesError(message: String, val status: Int = 0) : Exception(message)
 
 /** Where the address and sign-in are kept. */
@@ -161,8 +164,38 @@ class HermesClient(private val store: Store, private val log: (String) -> Unit) 
         }
     }
 
-    private suspend fun authed(path: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
-        fun call(token: String) = send(request(path).header("Authorization", "Bearer $token").post(body.body()).build())
+    /** What Hermes remembers, newest last. */
+    suspend fun memories(): List<MemoryFact> {
+        val graph = authed("/api/learning/graph", null, "GET")
+        val nodes = graph.optJSONArray("nodes") ?: JSONArray()
+        val ids = (0 until nodes.length()).map { nodes.getJSONObject(it) }.filter { it.optString("kind") == "memory" }.map { it.getString("id") }
+        val cards = graph.optJSONArray("memory") ?: JSONArray()
+        return ids.mapIndexedNotNull { i, id ->
+            val card = cards.optJSONObject(i) ?: return@mapIndexedNotNull null
+            card.optString("body").ifBlank { card.optString("title") }.trim().takeIf { it.isNotEmpty() }?.let { MemoryFact(id, it) }
+        }
+    }
+
+    suspend fun forgetMemory(id: String) { authed("/api/learning/node", JSONObject().put("id", id), "DELETE") }
+
+    suspend fun correctMemory(id: String, text: String) { authed("/api/learning/node", JSONObject().put("id", id).put("content", text), "PUT") }
+
+    /** Hermes itself decides how to word and file a memory, so this goes through a chat. */
+    suspend fun remember(text: String) {
+        val chat = openChat()
+        try { chat.ask("Save this to your memory about me, using your memory tool: $text", "") } finally { chat.close() }
+    }
+
+    suspend fun models(): AiModels {
+        val voice = authed("/api/audio/voice-live/status", null, "GET")
+        val live = voice.optJSONObject("engines")?.optJSONObject("gpt-live")
+        val thinking = runCatching { authed("/api/model/info", null, "GET") }.getOrNull()
+        return AiModels(live?.optString("model").orEmpty().ifBlank { "GPT-Live" }, live?.optBoolean("available") == true,
+            thinking?.optString("model").orEmpty().substringAfterLast('/').ifBlank { "Not set" }, thinking?.optString("provider").orEmpty().ifBlank { null })
+    }
+
+    private suspend fun authed(path: String, body: JSONObject?, method: String = "POST"): JSONObject = withContext(Dispatchers.IO) {
+        fun call(token: String) = send(request(path).header("Authorization", "Bearer $token").method(method, body?.body()).build())
         var r = call(accessToken())
         if (r.code == 401) {
             r.close()

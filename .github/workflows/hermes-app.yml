@@ -51,9 +51,9 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon testDebugUnitTest assembleRelease
           ./gradlew --no-daemon assembleDebug -Pabi=x86_64
-          mkdir -p /tmp/apks && cp app/build/outputs/apk/release/app-release.apk /tmp/apks/HermesGlasses.apk && cp app/build/outputs/apk/debug/app-debug.apk /tmp/apks/emulator.apk
-          ls -l /tmp/apks; unzip -lv /tmp/apks/HermesGlasses.apk | sort -k3 -n -r | sed -n 1,14p | sed 's/^/size: /'
-          "$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs /tmp/apks/HermesGlasses.apk | head -3
+          mkdir -p /tmp/apks && cp app/build/outputs/apk/release/app-release.apk /tmp/apks/Kish.apk && cp app/build/outputs/apk/debug/app-debug.apk /tmp/apks/emulator.apk
+          ls -l /tmp/apks; unzip -lv /tmp/apks/Kish.apk | sort -k3 -n -r | sed -n 1,14p | sed 's/^/size: /'
+          "$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs /tmp/apks/Kish.apk | head -3
       - uses: actions/upload-artifact@v4
         with: { name: apks, path: /tmp/apks, if-no-files-found: error }
 
@@ -86,7 +86,7 @@ jobs:
         if: always()
         run: |
           cat out/results.txt out/crash.txt; echo ---- ; tail -40 out/voice.log; echo ----; cat out/app.log
-          cp apks/HermesGlasses.apk out/
+          cp apks/Kish.apk out/
           cd out && git init -q -b builds && git add -A
           git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Build of ${GITHUB_SHA::7}"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" builds

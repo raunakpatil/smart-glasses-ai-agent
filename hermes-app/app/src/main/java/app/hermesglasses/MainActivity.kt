@@ -19,6 +19,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.meta.wearable.dat.core.Wearables
 import com.meta.wearable.dat.core.types.Permission
+import app.hermesglasses.ui.KishUi
+import app.hermesglasses.ui.Tab
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +35,7 @@ import android.provider.Settings as AndroidSettings
 class Actions(
     val talk: () -> Unit, val hangUp: () -> Unit, val wake: (Boolean) -> Unit,
     val signIn: (String) -> Unit, val cancelSignIn: () -> Unit, val signOut: () -> Unit,
-    val connectGlasses: () -> Unit, val allowCamera: () -> Unit, val updateGlasses: () -> Unit, val testPhoto: () -> Unit,
+    val connectGlasses: () -> Unit, val allowCamera: () -> Unit, val updateGlasses: () -> Unit,
     val allowOpening: () -> Unit, val allowBackground: () -> Unit, val relisten: () -> Unit,
 )
 
@@ -44,17 +46,16 @@ class MainActivity : ComponentActivity() {
     private var afterMic: (() -> Unit)? = null
 
     var signInBusy by mutableStateOf(false); private set
-    var photoBusy by mutableStateOf(false); private set
     var notice by mutableStateOf<String?>(null)
     /** Bumped whenever something outside the app may have changed (permissions, sign-in), so the screens look again. */
     var version by mutableIntStateOf(0); private set
-    var tab by mutableStateOf(Tab.Talk)
+    var tab by mutableStateOf(Tab.Home)
 
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val next = afterMic
         afterMic = null
         if (allowed(Manifest.permission.RECORD_AUDIO)) next?.invoke()
-        else notice = "Hermes needs the microphone to hear you. Allow it in the phone's settings for this app."
+        else notice = "Kish needs the microphone to hear you. Allow it in the phone's settings for this app."
         version++
     }
     private val askNearby = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -77,16 +78,15 @@ class MainActivity : ComponentActivity() {
             wake = ::setWake,
             signIn = ::signIn,
             cancelSignIn = { signingIn?.cancel() },
-            signOut = { CallService.off(this); app.hermes.signOut(); app.settings.setWake(false); Status.clear(); version++ },
+            signOut = { CallService.off(this); app.hermes.signOut(); app.settings.setWake(false); app.signedOut(); Status.clear(); version++ },
             connectGlasses = ::connectGlasses,
             allowCamera = { safely { askCamera.launch(Permission.CAMERA) } },
             updateGlasses = { safely { Wearables.openDATGlassesAppUpdate(this) } },
-            testPhoto = ::testPhoto,
             allowOpening = { safely { startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) } },
             allowBackground = { safely { startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } },
             relisten = { if (app.settings.wake.value && Status.phase.value in listOf(Phase.Preparing, Phase.Waiting)) CallService.listen(this) },
         )
-        setContent { HermesUi(app, this, actions) }
+        setContent { KishUi(app, this, actions) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -103,6 +103,8 @@ class MainActivity : ComponentActivity() {
             store["address"] = it
             listOf("access", "refresh", "provider").forEach { name -> store[name] = "preview" }
             store["expires"] = "99999999999"
+            app.settings.setName("Sam")
+            app.settings.setReady()
         }
         if (intent.getBooleanExtra("wake", false)) app.settings.setWake(true)
         intent.getStringExtra("hear")?.let {
@@ -115,6 +117,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         GlassesCamera.refreshPermissions()
         version++
+        app.refresh(onlyIfOld = true)
         // Android stops the microphone when the phone restarts; opening the app brings listening back.
         if (app.settings.wake.value && app.hermes.signedIn && Status.phase.value == Phase.Off && allowed(Manifest.permission.RECORD_AUDIO)) {
             safely { CallService.listen(this) }
@@ -153,6 +156,7 @@ class MainActivity : ComponentActivity() {
         signingIn = scope.launch {
             try {
                 app.hermes.signIn { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
+                app.refresh()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -170,20 +174,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun register() = safely { Wearables.startRegistration(this) }
-
-    private fun testPhoto() {
-        photoBusy = true
-        scope.launch {
-            try {
-                GlassesCamera.takePhoto()
-                notice = null
-            } catch (e: Exception) {
-                notice = (e as? CameraException)?.message ?: "The glasses didn't answer. Put them on and try again."
-            } finally {
-                photoBusy = false
-            }
-        }
-    }
 
     private fun safely(run: () -> Unit) {
         try { run() } catch (e: Exception) {

@@ -16,7 +16,7 @@ class SkillsTest {
         "What is the capital of Karnataka", "Tell me a joke", "How long is left on my timer", "What's on TV tonight", "Let's play a game", "Can you play chess with me",
         "What does saaku mean", "Which mode are you in", "", "...")
 
-    @Test fun goodbyes() = all(Skill.Goodbye, "Bye", "Okay bye bye.", "Goodbye Hermes!", "That's all, thanks.", "Sari, bye", "Saaku", "Thank you, bye")
+    @Test fun goodbyes() = all(Skill.Goodbye, "Bye", "Okay bye bye.", "Goodbye Hermes!", "Bye Kish", "Hey Kish, bye bye", "That's all, thanks.", "Sari, bye", "Saaku", "Thank you, bye")
 
     @Test fun modes() {
         all(Skill.SwitchMode(Mode.Games), "Switch to chess mode", "game mode please")
@@ -48,6 +48,14 @@ class SkillsTest {
         assertEquals(Skill.Look, Skills.parse("read this sign", Mode.Translator))
         assertEquals(Skill.Goodbye, Skills.parse("bye", Mode.Translator))
     }
+
+    @Test fun listensForSoundAlikesSoTheyDontWakeIt() {
+        val g = WakeWord.grammar(WakePhrase.Kish)
+        assertTrue(g.contains("\"hey kish\"") && g.contains("\"hey kids\"") && g.contains("\"[unk]\""))
+        assertFalse(WakeWord.isWake(heard("hey" to 1.0, "kids" to 1.0), "kish"))
+    }
+
+    @Test fun codingMode() = all(Skill.SwitchMode(Mode.Coding), "coding mode")
 
     @Test fun speaksLengths() {
         assertEquals("1 hour 30 minutes", Skills.spoken(5400))

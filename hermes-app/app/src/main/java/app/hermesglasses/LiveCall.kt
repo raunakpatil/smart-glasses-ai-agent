@@ -109,12 +109,19 @@ class LiveCall(
     /** Hands-free calls must end by themselves: nobody is there to press the button. */
     private suspend fun hangUpWhenQuiet() {
         while (!ended.get()) {
-            delay(1_000)
+            delay(500)
+            settle()
             if (working == 0 && now() - quietAt > QUIET_MS) {
                 log("Quiet for a while, so the call ended.")
                 end()
             }
         }
+    }
+
+    /** Shows what's going on right now: speaking, working or listening. */
+    private fun settle() {
+        if (ended.get() || !connected.isCompleted) return
+        Status.phase(if (speaker == "Assistant" && quietAt > now()) Phase.Speaking else if (working > 0) Phase.Thinking else Phase.Talking)
     }
 
     private fun now() = SystemClock.elapsedRealtime()
@@ -192,7 +199,7 @@ class LiveCall(
             }
         }
         protocol = answer.optString("protocol", "live")
-        greeting = answer.optString("greeting").trim()
+        greeting = answer.optString("greeting").trim().replace("Hermes", "Kish")
         if (answer.optJSONObject("auth_fallback") != null) {
             log("ChatGPT voice wasn't available, so Hermes used another account. Check Hermes's voice settings.")
         }
@@ -223,6 +230,7 @@ class LiveCall(
                 note("User", e.text)
                 Status.heard(Who.You, e.text)
                 quietAt = now()
+                settle()
                 listenForGoodbye()
             }
             is Wire.Event.VoiceSaid -> {
@@ -230,6 +238,7 @@ class LiveCall(
                 Status.heard(Who.Hermes, e.text)
                 // The words arrive before they're spoken, at roughly 14 letters a second.
                 quietAt = maxOf(now(), quietAt) + e.text.length * 70L
+                settle()
             }
             is Wire.Event.Delegation -> scope.launch { answer(e.id) }
             is Wire.Event.Error -> if (e.code != "context_injection_incomplete") log("Voice: ${e.message.ifEmpty { e.code }}")
@@ -263,7 +272,7 @@ class LiveCall(
                 say(delegation, "Sorry, I missed that. Could you say it again?")
                 return
             }
-            Status.phase(Phase.Thinking)
+            settle()
             val began = now()
             val reply = asking.withLock {
                 try {
@@ -280,7 +289,7 @@ class LiveCall(
             quietAt = now() + reply.length * 70L
         } finally {
             working--
-            if (working == 0 && !ended.get()) Status.phase(Phase.Talking)
+            settle()
         }
     }
 
@@ -395,6 +404,8 @@ class LiveCall(
 object Briefing {
     /** For the voice, once, when a call starts. */
     fun voice(settings: Settings): String = listOf(
+        "Your name is Kish. Call yourself Kish, never Hermes." +
+            (settings.name.value.takeIf { it.isNotEmpty() }?.let { " The user's name is $it." } ?: ""),
         "The user is wearing smart glasses with a camera and talks to you hands-free. You can see through the glasses: when they ask about " +
             "something in front of them, hand it to Hermes like any other request. Never say you can't see.",
         "Timers, music, directions, the TV and changing mode ('cooking mode', 'chess mode') are requests too: hand them over.",
@@ -404,12 +415,19 @@ object Briefing {
 
     /** For Hermes, around each question. */
     fun question(settings: Settings, said: String, photo: Boolean): String = buildString {
-        append("[From the user's smart glasses app. Local time: ")
+        append("[From the user's smart glasses app, where you are called Kish. Local time: ")
         append(ZonedDateTime.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, h:mm a VV", Locale.ENGLISH))).append(". ")
         append(settings.language.value.hermes).append(' ')
         if (photo) append("The attached photo is what the user sees right now. Describe only what is really there; say so if it's unclear. ")
         append(settings.mode.value.briefing).append("]\n\n").append(said)
     }
+}
+
+/** The connected glasses (or another Bluetooth headset) that can carry a conversation, Meta glasses first. */
+fun findGlasses(devices: List<AudioDeviceInfo>): AudioDeviceInfo? {
+    val headsets = devices.filter { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }
+    return headsets.firstOrNull { d -> listOf("meta", "ray-ban", "rb ").any { d.productName.toString().lowercase().contains(it) } }
+        ?: headsets.firstOrNull()
 }
 
 /** Puts the call on the glasses (or another Bluetooth headset) when connected, else on the loudspeaker. */
@@ -454,9 +472,7 @@ class AudioRoute(context: Context, private val log: (String) -> Unit) {
     private fun choose() {
         if (!active || paused) return
         val devices = am.availableCommunicationDevices
-        val headsets = devices.filter { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }
-        val glasses = headsets.firstOrNull { d -> listOf("meta", "ray-ban", "rb ").any { d.productName.toString().lowercase().contains(it) } }
-            ?: headsets.firstOrNull()
+        val glasses = findGlasses(devices)
         val target = glasses ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER } ?: return
         if (am.communicationDevice?.id == target.id) return
         val moved = target.id != lastShown

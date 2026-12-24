@@ -77,6 +77,18 @@ class HermesE2ETest {
         catch (e: HermesError) { println("voice without an account: ${e.status} ${e.message}"); assertTrue(e.status in 400..599) }
     }
 
+    @Test fun listsCorrectsAndForgetsMemories() = signedIn {
+        val file = java.io.File(System.getenv("HERMES_E2E_HOME"), "memories/USER.md")
+        file.parentFile!!.mkdirs()
+        file.writeText("Likes filter coffee\n§\nPlays cricket on weekends")
+        assertEquals(listOf("Likes filter coffee", "Plays cricket on weekends"), hermes.memories().map { it.text })
+        hermes.correctMemory(hermes.memories()[0].id, "Likes strong filter coffee")
+        hermes.forgetMemory(hermes.memories()[1].id)
+        assertEquals(listOf("Likes strong filter coffee"), hermes.memories().map { it.text })
+        assertEquals("stub", hermes.models().thinking)
+        assertEquals(false, hermes.models().voiceReady)
+    }
+
     @Test fun signInCanBeCancelled() {
         assumeTrue(base.isNotEmpty())
         store["address"] = base

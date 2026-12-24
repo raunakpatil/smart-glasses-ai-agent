@@ -80,7 +80,7 @@ class CallService : Service() {
                 delay(1_200) // Bluetooth needs a moment to bring the glasses' microphone up
             }
             val phrase = app.settings.phrase.value
-            ear = WakeWord(applicationContext, phrase.word,
+            ear = WakeWord(applicationContext, phrase,
                 if (onGlasses) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 onReady = { Status.phase(Phase.Waiting) },
                 onWake = { scope.launch { if (call == null) { Chime.heard(); talk(byVoice = true) } } },
@@ -152,12 +152,12 @@ class CallService : Service() {
     private fun notification(phase: Phase): Notification {
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, "Listening and calls", NotificationManager.IMPORTANCE_LOW))
-        val inCall = phase !in listOf(Phase.Off, Phase.Preparing, Phase.Waiting)
+        val inCall = phase.inCall
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         fun action(label: String, name: String) = Notification.Action.Builder(null, label, PendingIntent.getService(this, name.hashCode(),
             Intent(this, CallService::class.java).setAction(name), PendingIntent.FLAG_IMMUTABLE)).build()
         return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentIntent(open).setOngoing(true)
-            .setContentTitle(if (inCall) "Talking to Hermes" else "Say \"${app.settings.phrase.value.label}\"")
+            .setContentTitle(if (inCall) "Talking to Kish" else "Say \"${app.settings.phrase.value.label}\"")
             .setContentText(if (inCall) "The microphone is on" else "Listening on this phone only")
             .addAction(if (inCall) action("Hang up", HANG_UP) else action("Talk", TALK))
             .addAction(action("Turn off", OFF)).build()

@@ -30,14 +30,14 @@ class PhoneActions(private val context: Context) {
     private fun open(i: Intent) = runCatching { context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
 
     private companion object {
-        const val NEEDS = "I can't open other apps yet. In the app, go to Setup and turn on opening other apps."
+        const val NEEDS = "I can't open other apps yet. In the app, go to Devices and allow music and directions."
     }
 }
 
 /** Turns a spoken TV command into the remote's keys. */
 class TvActions(private val remote: TvRemote) {
     suspend fun run(a: Skill.Tv): String {
-        val host = remote.pairedHost ?: return "Your TV isn't connected yet. You can pair it in Setup."
+        val host = remote.pairedHost ?: return "Your TV isn't connected yet. You can pair it in Devices."
         fun keys(code: Int, n: Int = 1) = List(n) { TvRemote.Op.Key(code) }
         val (ops, said) = when (a.action) {
             TvAction.VolumeUp -> keys(24, a.times) to "Turned the TV up."

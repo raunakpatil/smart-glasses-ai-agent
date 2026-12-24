@@ -67,7 +67,7 @@ async def first(ch, replies, notes):
     try:
         hello = await asyncio.wait_for(replies.get(), 20)
         check("greeting is spoken", hello.get("type") == "session.context.append" and "Hello there" in json.dumps(hello))
-        check("voice gets the glasses instructions", "smart glasses" in notes and '"developer"' in notes)
+        check("voice gets the glasses instructions", "smart glasses" in notes and "Your name is Kish" in notes and '"developer"' in notes)
         r = await ask(ch, replies, 1, "Set a timer for twenty seconds"); check("timer", r == "Timer set for 20 seconds.", r)
         r = await ask(ch, replies, 2, "What's the weather today?"); check("question goes to Hermes", r == "Fake answer 1." and "weather" in asked[-1], r)
         r = await ask(ch, replies, 3, "What am I looking at?"); check("camera problem is explained", r.startswith("I couldn't take a photo"), r)
@@ -119,13 +119,20 @@ async def chat(request):
 async def release(request):
     released.append((await request.json())["release_id"]); return web.json_response({"ok": True})
 
+MEMORIES = ["Likes strong filter coffee", "Plays cricket on weekends", "The user lives in Melbourne", "Learning chess openings"]
+async def graph(request):
+    return web.json_response({"nodes": [{"id": f"memory:profile:{i}:x", "kind": "memory"} for i in range(len(MEMORIES))],
+                              "memory": [{"title": m[:20], "body": m} for m in MEMORIES]})
+async def voices(request): return web.json_response({"engines": {"gpt-live": {"available": True, "model": "gpt-live-1"}}})
+async def model(request): return web.json_response({"model": "openai/gpt-6.2-sol", "provider": "nous"})
 async def status(request): return web.json_response({"ok": True})
 async def ticket(request): return web.json_response({"ticket": "t"})
 
 async def main():
     app = web.Application()
     app.add_routes([web.get("/api/status", status), web.post("/api/audio/voice-live/session", session),
-                    web.post("/api/audio/voice-live/release", release), web.get("/api/ws", chat),
+                    web.post("/api/audio/voice-live/release", release), web.get("/api/learning/graph", graph),
+                    web.get("/api/audio/voice-live/status", voices), web.get("/api/model/info", model), web.get("/api/ws", chat),
                     web.post("/api/auth/ws-ticket", ticket)])
     run = web.AppRunner(app); await run.setup(); await web.TCPSite(run, "0.0.0.0", 9130).start()
     print("stand-in Hermes is up", flush=True)

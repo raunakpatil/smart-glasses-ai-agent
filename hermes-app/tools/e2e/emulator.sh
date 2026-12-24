@@ -3,6 +3,7 @@
 out=$1; mkdir -p "$out"; here=$(cd "$(dirname "$0")" && pwd); pkg=app.hermesglasses; ok=0
 say() { echo "$*" | tee -a "$out/results.txt"; }
 shot() { adb exec-out screencap -p > "$out/$1.png"; }
+seen() { adb logcat -d -s HermesGlasses:I | grep -q "phase: $1"; }
 phase() { adb logcat -d -s HermesGlasses:I | grep -o "phase: [A-Za-z]*" | tail -1; }
 await() { for _ in $(seq "$2"); do [ "$(phase)" = "phase: $1" ] && { say "PASS reached $1"; return 0; }; sleep 1; done; say "FAIL never reached $1 (last $(phase))"; ok=1; }
 open() { adb shell am start -W -n $pkg/.MainActivity "$@" >/dev/null; sleep 3; }
@@ -13,24 +14,25 @@ adb logcat -c
 open; shot 1-sign-in
 adb shell am force-stop $pkg
 for p in RECORD_AUDIO BLUETOOTH_CONNECT BLUETOOTH_SCAN POST_NOTIFICATIONS; do adb shell pm grant $pkg android.permission.$p; done
-open --es preview http://10.0.2.2:9130; shot 2-talk
-for t in Modes Setup; do adb shell am force-stop $pkg; open --es preview http://10.0.2.2:9130 --es tab $t; shot 3-$t; done
-adb shell input swipe 500 1600 500 400 300; sleep 1; shot 4-Setup-lower
-adb shell input swipe 500 1600 500 200 300; sleep 1; shot 5-Setup-end
-adb shell am force-stop $pkg
+open --es preview http://10.0.2.2:9130; sleep 4; shot 2-home
+adb shell input swipe 500 1700 500 300 300; sleep 2; shot 2b-home-lower
+for tab in Modes Memory Devices Keys; do adb shell am force-stop $pkg; open --es preview http://10.0.2.2:9130 --es tab $tab; sleep 2; shot 3-$tab
+  adb shell input swipe 500 1700 500 300 300; sleep 2; shot 3-$tab-lower; done
+adb shell input swipe 500 1700 500 100 200; adb shell am force-stop $pkg
 open --es preview http://10.0.2.2:9130 --ez wake true
 await Waiting 60; shot 6-waiting
 adb shell input keyevent KEYCODE_HOME; adb shell input keyevent KEYCODE_SLEEP; sleep 5
 [ "$(phase)" = "phase: Waiting" ] && say "PASS still listening with the screen off" || { say "FAIL stopped listening with the screen off"; ok=1; }
 adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; sleep 1
-for f in "ordinary:hey mum how are you going, I bought a hermes bag yesterday" "wake:hey hermes"; do
+for f in "ordinary:hey kids dinner is ready, okay cash or card" "wake:hey kish"; do
   espeak-ng -v en-gb -s 150 -w /tmp/a.wav "${f#*:}"; ffmpeg -v error -y -i /tmp/a.wav -af "adelay=500,apad=pad_dur=1" -ar 16000 -ac 1 -f s16le "/tmp/${f%%:*}.raw"
   adb push "/tmp/${f%%:*}.raw" /data/local/tmp/ >/dev/null; adb shell "run-as $pkg cp /data/local/tmp/${f%%:*}.raw files/"
 done
 open --es hear ordinary.raw; sleep 12
 adb logcat -d -s HermesGlasses:I | grep -q "phase: Connecting" && { say "FAIL woke up on ordinary talk"; ok=1; } || say "PASS ignores ordinary talk"
 open --es hear wake.raw
-await Talking 60 && say "PASS heard Hey Hermes"; shot 7-call
+for _ in $(seq 60); do seen Talking && break; sleep 1; done
+seen Talking && say "PASS heard Hey Kish" || { say "FAIL did not hear Hey Kish"; ok=1; }; shot 7-call; sleep 8; shot 7b-call
 for _ in $(seq 400); do grep -q DONE "$out/results.txt" && break; sleep 1; done
 shot 8-after-call
 wait $voice || ok=1

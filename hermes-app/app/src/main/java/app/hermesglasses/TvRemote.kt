@@ -56,7 +56,7 @@ class TvRemote(context: Context) {
         val socket = connect(host, PAIRING_PORT)
         val out = socket.outputStream
         val input = socket.inputStream
-        write(out, pairing(field(10, field(1, "atvremote") + field(2, "Hermes Glasses"))))
+        write(out, pairing(field(10, field(1, "atvremote") + field(2, "Kish"))))
         read(input) // pairing request ack
         val encoding = field(1, 3) + field(2, 6) // hexadecimal, 6 symbols
         write(out, pairing(field(20, field(1, encoding) + field(3, 1)))) // options: we enter the code
@@ -187,7 +187,7 @@ class TvRemote(context: Context) {
                     val body = msg.second as? ByteArray ?: ByteArray(0)
                     when (msg.first) {
                         1 -> { // remote_configure: answer with who we are
-                            val info = field(1, "Hermes Glasses") + field(2, "Hermes Glasses") + field(3, 1) + field(4, "1") +
+                            val info = field(1, "Kish") + field(2, "Kish") + field(3, 1) + field(4, "1") +
                                 field(5, "atvremote") + field(6, "1.0.0")
                             send(field(1, field(1, 622) + field(2, info)))
                         }

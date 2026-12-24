@@ -1,0 +1,36 @@
+name: Hermes Glasses app
+
+on:
+  push:
+    branches: [hermes-app, main]
+    paths: ["hermes-app/**", ".github/workflows/hermes-app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      # Keeps the same signing key between builds, so a new version installs over the old one.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: hermes-debug-keystore
+      - name: Test and build
+        working-directory: hermes-app
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hermes-glasses-apk
+          path: hermes-app/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

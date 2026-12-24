@@ -32,11 +32,12 @@ jobs:
         run: |
           [ -d assets/wake-model ] && exit 0
           curl -fsSLo /tmp/model.zip "https://alphacephei.com/vosk/models/$MODEL.zip"
-          sha256sum /tmp/model.zip
+          echo "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498  /tmp/model.zip" | sha256sum -c
           mkdir -p assets && unzip -q /tmp/model.zip -d /tmp && mv "/tmp/$MODEL" assets/wake-model
       - name: Start a real Hermes to test against
         run: |
-          pip install -q "hermes-agent[web] @ git+https://github.com/NousResearch/hermes-agent@v1.1.0" || pip install -q "git+https://github.com/NousResearch/hermes-agent@v1.1.0"
+          git clone -q --depth 1 -b v1.1.0 https://github.com/NousResearch/hermes-agent /tmp/hermes
+          pip install -q -e "/tmp/hermes"
           hermes-app/tools/e2e/run.sh > /tmp/e2e.env
           echo "::add-mask::$(sed -n 's/^HERMES_E2E_PW=//p' /tmp/e2e.env)"
           cat /tmp/e2e.env >> "$GITHUB_ENV"

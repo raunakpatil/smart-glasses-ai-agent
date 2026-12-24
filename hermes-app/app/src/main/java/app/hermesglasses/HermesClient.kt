@@ -1,5 +1,6 @@
 package app.hermesglasses
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.InternalCoroutinesApi
@@ -94,7 +95,9 @@ class HermesClient(private val store: Store, private val log: (String) -> Unit) 
             val left = deadline - System.currentTimeMillis()
             if (left <= 0) throw HermesError("Sign-in took too long. Please try again.")
             server.soTimeout = left.toInt()
-            val socket = try { server.accept() } catch (e: SocketTimeoutException) { continue }
+            val socket = try { server.accept() } catch (e: SocketTimeoutException) { continue } catch (e: IOException) {
+                throw if (server.isClosed) CancellationException("Sign-in was cancelled") else HermesError("Sign-in was interrupted. Please try again.")
+            }
             val code = socket.use {
                 it.soTimeout = 5_000
                 val line = runCatching { it.getInputStream().bufferedReader().readLine() }.getOrNull().orEmpty()

@@ -8,58 +8,172 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.MediaRecorder
 import android.os.IBinder
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
+import android.os.PowerManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** What the screen shows. Kept in memory only: what you say is never written to the phone. */
-object Status {
-    val inCall = MutableStateFlow(false)
-    val lines = MutableStateFlow<List<String>>(emptyList())
-    fun log(line: String) = lines.update { (it + line).takeLast(200) }
-}
-
-/** Keeps the call going with the screen off. */
+/**
+ * Waits for the wake phrase, holds the call, then goes back to waiting, all with the screen off. Android only lets the
+ * microphone start while the app is open, so this stays running between calls instead of starting again for each one.
+ */
 class CallService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val app get() = application as GlassesApp
     private var call: LiveCall? = null
+    private var ear: WakeWord? = null
+    private var waiting: Job? = null
+    private var route: AudioRoute? = null
+    private var voice: PhoneVoice? = null
+    private var awake: PowerManager.WakeLock? = null
+    private var handsFree = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        voice = PhoneVoice(this)
+        awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hermesglasses:listening")
+        Status.phase.onEach { if (it != Phase.Off) getSystemService(NotificationManager::class.java).notify(ID, notification(it)) }.launchIn(scope)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == STOP) {
-            call?.hangUp() ?: stopSelf()
-            return START_NOT_STICKY
-        }
-        startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        if (call == null) {
-            Status.inCall.value = true
-            call = LiveCall(this, HermesClient(SecureStore(this), Status::log), Status::log, onEnded = {
-                Status.inCall.value = false
-                stopSelf()
-            }).also { it.start() }
+        when (intent?.action) {
+            TALK, LISTEN -> {
+                try {
+                    startForeground(ID, notification(Status.phase.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                } catch (e: Exception) { // Android refuses the microphone unless the app is on screen
+                    Status.log("Open the app once so it can use the microphone.")
+                    off()
+                    return START_NOT_STICKY
+                }
+                awake?.acquire()
+                if (intent.action == TALK) talk(byVoice = false) else if (call == null) listen()
+            }
+            HANG_UP -> if (call != null) call?.hangUp() else off()
+            else -> off()
         }
         return START_NOT_STICKY
     }
 
+    /** Waits for the wake phrase. */
+    private fun listen(afterMs: Long = 0) {
+        val before = waiting
+        waiting = scope.launch {
+            before?.cancel()
+            before?.join()
+            stopEar()
+            Status.phase(Phase.Preparing)
+            delay(afterMs)
+            val onGlasses = app.settings.ear.value == Ear.Glasses
+            if (onGlasses) {
+                route = AudioRoute(this@CallService, Status::log).also { it.start() }
+                delay(1_200) // Bluetooth needs a moment to bring the glasses' microphone up
+            }
+            val phrase = app.settings.phrase.value
+            ear = WakeWord(applicationContext, phrase.word,
+                if (onGlasses) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                onReady = { Status.phase(Phase.Waiting) },
+                onWake = { scope.launch { if (call == null) { Chime.heard(); talk(byVoice = true) } } },
+                onError = { why ->
+                    Diag.log("wake word: $why")
+                    scope.launch { if (call == null && app.settings.wake.value) listen(afterMs = 5_000) }
+                }).also { it.start() }
+        }
+    }
+
+    private suspend fun stopEar() {
+        val old = ear
+        ear = null
+        withContext(Dispatchers.IO) { old?.stop() }
+        route?.stop()
+        route = null
+    }
+
+    private fun talk(byVoice: Boolean) {
+        if (call != null) return
+        handsFree = byVoice
+        val c = LiveCall(this, app.hermes, app.settings, app.tv, onEnded = { end -> scope.launch { ended(end) } })
+        call = c
+        val before = waiting
+        waiting = scope.launch {
+            before?.cancel()
+            before?.join()
+            stopEar() // the call needs the microphone
+            c.start()
+            if (byVoice) launch { sayIfSlow(c) }
+        }
+    }
+
+    /** Hermes Cloud can take a minute to wake up. Say so once, rather than leave the user in silence. */
+    private suspend fun sayIfSlow(c: LiveCall) {
+        delay(9_000)
+        if (call === c && Status.phase.value == Phase.Connecting) voice?.say("Hermes is waking up. This can take a minute.")
+    }
+
+    private fun ended(end: LiveCall.End) {
+        call = null
+        if (end.problem != null && handsFree) voice?.say("Sorry. ${end.problem}")
+        when {
+            end.again -> talk(handsFree)
+            app.settings.wake.value -> listen(afterMs = if (end.problem != null) 4_000 else 500)
+            else -> off()
+        }
+    }
+
+    private fun off() {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     override fun onDestroy() {
+        waiting?.cancel()
         call?.hangUp()
+        val old = ear
+        ear = null
+        Thread { old?.stop() }.start()
+        route?.stop()
+        voice?.close()
+        scope.cancel()
+        awake?.let { while (it.isHeld) it.release() }
+        Status.phase(Phase.Off)
         super.onDestroy()
     }
 
-    private fun notification(): Notification {
+    private fun notification(phase: Phase): Notification {
         getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel(CHANNEL, "Voice call", NotificationManager.IMPORTANCE_LOW))
+            .createNotificationChannel(NotificationChannel(CHANNEL, "Listening and calls", NotificationManager.IMPORTANCE_LOW))
+        val inCall = phase !in listOf(Phase.Off, Phase.Preparing, Phase.Waiting)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, 1, Intent(this, CallService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Talking to Hermes").setContentText("The microphone is on").setContentIntent(open).setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Hang up", stop).build()).build()
+        fun action(label: String, name: String) = Notification.Action.Builder(null, label, PendingIntent.getService(this, name.hashCode(),
+            Intent(this, CallService::class.java).setAction(name), PendingIntent.FLAG_IMMUTABLE)).build()
+        return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentIntent(open).setOngoing(true)
+            .setContentTitle(if (inCall) "Talking to Hermes" else "Say \"${app.settings.phrase.value.label}\"")
+            .setContentText(if (inCall) "The microphone is on" else "Listening on this phone only")
+            .addAction(if (inCall) action("Hang up", HANG_UP) else action("Talk", TALK))
+            .addAction(action("Turn off", OFF)).build()
     }
 
     companion object {
+        private const val ID = 1
         private const val CHANNEL = "call"
-        private const val STOP = "app.hermesglasses.STOP"
-        fun start(c: Context) { c.startForegroundService(Intent(c, CallService::class.java)) }
-        fun stop(c: Context) { c.startService(Intent(c, CallService::class.java).setAction(STOP)) }
+        private const val TALK = "app.hermesglasses.TALK"
+        private const val LISTEN = "app.hermesglasses.LISTEN"
+        private const val HANG_UP = "app.hermesglasses.HANG_UP"
+        private const val OFF = "app.hermesglasses.OFF"
+        private fun intent(c: Context, action: String) = Intent(c, CallService::class.java).setAction(action)
+        fun talk(c: Context) { c.startForegroundService(intent(c, TALK)) }
+        fun listen(c: Context) { c.startForegroundService(intent(c, LISTEN)) }
+        fun hangUp(c: Context) { runCatching { c.startService(intent(c, HANG_UP)) } }
+        fun off(c: Context) { c.stopService(Intent(c, CallService::class.java)) }
     }
 }

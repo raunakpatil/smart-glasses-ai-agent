@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Only in the test build, whose stand-in Hermes runs on the same computer. The real app refuses anything but https. -->
+    <application android:usesCleartextTraffic="true" />
+</manifest>

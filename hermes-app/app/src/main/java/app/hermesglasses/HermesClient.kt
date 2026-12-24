@@ -1,14 +1,18 @@
 package app.hermesglasses
 
-import android.net.Uri
-import android.util.Base64
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -24,15 +28,22 @@ import java.net.ServerSocket
 import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-class HermesError(message: String) : Exception(message)
+class HermesError(message: String, val status: Int = 0) : Exception(message)
+
+/** Where the address and sign-in are kept. */
+interface Store {
+    operator fun get(name: String): String?
+    operator fun set(name: String, value: String?)
+}
 
 /** Talks to the user's own Hermes: signs in, opens voice calls and asks questions. */
-class HermesClient(private val store: SecureStore, private val log: (String) -> Unit) {
+class HermesClient(private val store: Store, private val log: (String) -> Unit) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS).readTimeout(50, TimeUnit.SECONDS)
         .pingInterval(20, TimeUnit.SECONDS).followRedirects(false).build()
@@ -49,21 +60,30 @@ class HermesClient(private val store: SecureStore, private val log: (String) -> 
     // --- Sign-in: system browser + a one-time code sent to this phone only (RFC 8252 + PKCE) ---
 
     /** Runs a whole sign-in. [open] shows the page in the browser; the password is only ever typed there. */
-    suspend fun signIn(open: (Uri) -> Unit) = withContext(Dispatchers.IO) {
+    @OptIn(InternalCoroutinesApi::class)
+    suspend fun signIn(open: (String) -> Unit) {
         wake()
         val verifier = random(48)
         val state = random(24)
         val challenge = base64Url(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)))
-        ServerSocket(0, 4, InetAddress.getByName("127.0.0.1")).use { server ->
-            val page = Uri.parse("$address/auth/native/authorize").buildUpon()
-                .appendQueryParameter("code_challenge", challenge)
-                .appendQueryParameter("code_challenge_method", "S256")
-                .appendQueryParameter("redirect_uri", "http://127.0.0.1:${server.localPort}/callback")
-                .appendQueryParameter("state", state).build()
-            withContext(Dispatchers.Main) { open(page) }
-            val code = awaitCode(server, state)
-            val body = JSONObject().put("code", code).put("code_verifier", verifier)
-            saveTokens(json(send(request("/auth/native/token").post(body.body()).build())))
+        val server = withContext(Dispatchers.IO) { ServerSocket(0, 4, InetAddress.getByName("127.0.0.1")) }
+        // Closing the server also stops the wait when the user gives up.
+        val stop = currentCoroutineContext()[Job]?.invokeOnCompletion(onCancelling = true) { runCatching { server.close() } }
+        try {
+            val page = "$address/auth/native/authorize".toHttpUrl().newBuilder()
+                .addQueryParameter("code_challenge", challenge)
+                .addQueryParameter("code_challenge_method", "S256")
+                .addQueryParameter("redirect_uri", "http://127.0.0.1:${server.localPort}/callback")
+                .addQueryParameter("state", state).build()
+            open(page.toString())
+            withContext(Dispatchers.IO) {
+                val code = awaitCode(server, state)
+                val body = JSONObject().put("code", code).put("code_verifier", verifier)
+                saveTokens(json(send(request("/auth/native/token").post(body.body()).build())))
+            }
+        } finally {
+            stop?.dispose()
+            runCatching { server.close() }
         }
         log("Signed in")
     }
@@ -78,9 +98,9 @@ class HermesClient(private val store: SecureStore, private val log: (String) -> 
             val code = socket.use {
                 it.soTimeout = 5_000
                 val line = runCatching { it.getInputStream().bufferedReader().readLine() }.getOrNull().orEmpty()
-                val uri = Uri.parse("http://127.0.0.1" + line.split(" ").getOrElse(1) { "/" })
-                val good = uri.path == "/callback" && uri.getQueryParameter("state") == state
-                val found = if (good) uri.getQueryParameter("code") else null
+                val uri = ("http://127.0.0.1" + line.split(" ").getOrElse(1) { "/" }).toHttpUrlOrNull()
+                val good = uri?.encodedPath == "/callback" && uri.queryParameter("state") == state
+                val found = if (good) uri?.queryParameter("code") else null
                 val html = if (found != null) DONE_PAGE else "<p>Nothing here.</p>"
                 val bytes = html.toByteArray()
                 runCatching {
@@ -149,8 +169,19 @@ class HermesClient(private val store: SecureStore, private val log: (String) -> 
     }
 
     /** Hands the phone's WebRTC offer to Hermes, which opens the GPT-Live call and returns the answer. */
-    suspend fun openVoiceCall(sdp: String): JSONObject =
-        authed("/api/audio/voice-live/session", JSONObject().put("engine", "gpt-live").put("sdp", sdp).put("history", JSONArray()))
+    suspend fun openVoiceCall(sdp: String, briefing: String = ""): JSONObject {
+        fun body(history: JSONArray) = JSONObject().put("engine", "gpt-live").put("sdp", sdp).put("history", history)
+        if (briefing.isBlank()) return authed(VOICE, body(JSONArray()))
+        val note = JSONObject().put("type", "message").put("role", "developer")
+            .put("content", JSONArray().put(JSONObject().put("type", "input_text").put("text", briefing)))
+        return try {
+            authed(VOICE, body(JSONArray().put(note)))
+        } catch (e: HermesError) {
+            if (e.status !in listOf(400, 422, 502)) throw e
+            log("The voice didn't take this app's instructions; starting without them.")
+            authed(VOICE, body(JSONArray()))
+        }
+    }
 
     suspend fun releaseVoiceCall(id: String) {
         authed("/api/audio/voice-live/release", JSONObject().put("engine", "gpt-live").put("release_id", id))
@@ -158,7 +189,7 @@ class HermesClient(private val store: SecureStore, private val log: (String) -> 
 
     suspend fun openChat(): HermesChat {
         val ticket = authed("/api/auth/ws-ticket", JSONObject()).getString("ticket")
-        return HermesChat(http, "$address/api/ws?ticket=${Uri.encode(ticket)}").also { it.start() }
+        return HermesChat(http, "$address/api/ws".toHttpUrl().newBuilder().addQueryParameter("ticket", ticket).build().toString()).also { it.start() }
     }
 
     private fun request(path: String) = Request.Builder().url(address + path).header("Accept", "application/json")
@@ -173,16 +204,17 @@ class HermesClient(private val store: SecureStore, private val log: (String) -> 
         if (it.isSuccessful && parsed != null) return parsed
         val detail = parsed?.opt("detail")
         val why = (detail as? JSONObject)?.optString("message") ?: (detail as? String)
-        throw HermesError(why?.takeIf { w -> w.isNotBlank() } ?: "Hermes answered with error ${it.code}.")
+        throw HermesError(why?.takeIf { w -> w.isNotBlank() } ?: "Hermes answered with error ${it.code}.", it.code)
     }
 
     private fun isJson(r: Response) = r.header("Content-Type").orEmpty().contains("json")
     private fun JSONObject.body() = toString().toRequestBody("application/json".toMediaType())
     private fun random(n: Int) = base64Url(ByteArray(n).also { SecureRandom().nextBytes(it) })
-    private fun base64Url(b: ByteArray) = Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+    private fun base64Url(b: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(b)
 
     companion object {
         private const val WAKE_MS = 120_000L
+        private const val VOICE = "/api/audio/voice-live/session"
         private const val DONE_PAGE = "<!doctype html><meta name=viewport content='width=device-width'><body style='font:18px sans-serif;" +
             "background:#101425;color:#fff;text-align:center;padding-top:20vh'><h2>You're signed in</h2>" +
             "<p><a style='color:#8fb4ff' href='hermesglasses://open'>Back to the app</a></p>"
@@ -190,12 +222,17 @@ class HermesClient(private val store: SecureStore, private val log: (String) -> 
         /** Only https, so the sign-in and voice never travel unprotected. */
         fun normalise(raw: String): String {
             val host = raw.trim().removePrefix("https://").removePrefix("http://").substringBefore("/").substringBefore("#").trim()
-            return if (host.isEmpty()) "" else "https://$host"
+            return when {
+                host.isEmpty() -> ""
+                // Just the agent's name from the Hermes Cloud address is enough.
+                "." !in host -> "https://$host.agents.nousresearch.com"
+                else -> "https://$host"
+            }
         }
     }
 }
 
-/** One Hermes conversation. It can only use web search: no files, commands or messages. */
+/** One Hermes conversation. It can use web search and its own memory: no files, commands or messages. */
 class HermesChat(private val http: OkHttpClient, private val url: String) {
     private val ids = AtomicInteger()
     private val replies = ConcurrentHashMap<Int, CompletableDeferred<JSONObject>>()
@@ -217,20 +254,26 @@ class HermesChat(private val http: OkHttpClient, private val url: String) {
                 fail("The connection to Hermes dropped.")
             }
         })
-        withTimeout(30_000) { ready.await() }
+        withTimeoutOrNull(30_000) { ready.await() } ?: run { close(); throw HermesError("Hermes took too long to open a chat.") }
         // No title: Hermes reopens an old chat with the same title, which would grow longer with every call.
         val made = call("session.create", JSONObject().put("source", "gui").put("request_id", UUID.randomUUID().toString())
-            .put("toolsets", JSONArray().put("web"))
-            .put("client", JSONObject().put("name", "hermes-glasses").put("version", "0.1.0")))
+            .put("toolsets", JSONArray().put("web").put("memory"))
+            .put("client", JSONObject().put("name", "hermes-glasses").put("version", "1.0.0")))
         session = made.getString("session_id")
     }
 
     /** Asks Hermes and returns its spoken-style answer. */
-    suspend fun ask(text: String, context: String): String {
+    suspend fun ask(text: String, context: String, photo: ByteArray? = null): String {
         if (closed) throw HermesError("The connection to Hermes dropped.")
+        val attached = photo?.let {
+            val saved = call("image.attach_bytes", JSONObject().put("session_id", session).put("filename", "glasses.jpg")
+                .put("content_base64", Base64.getEncoder().encodeToString(it)))
+            JSONArray().put(JSONObject().put("path", saved.getString("path")).put("mime", saved.optString("mime", "image/jpeg")))
+        }
         val receipt = call("prompt.submit", JSONObject().put("session_id", session).put("text", text)
-            .put("submission_id", UUID.randomUUID().toString()).put("voice_turn", true)
-            .apply { if (context.isNotBlank()) put("voice_context", context.takeLast(6_000)) })
+            .put("submission_id", UUID.randomUUID().toString()).put("voice_turn", true).put("surface", "voice-live")
+            .apply { if (context.isNotBlank()) put("voice_context", context.takeLast(6_000))
+                if (attached != null) put("attachments", attached) })
         val id = receipt.getString("admission_id")
         val turn = turns.getOrPut(id) { CompletableDeferred() }
         done.remove(id)?.let { turn.complete(it) }
@@ -246,8 +289,14 @@ class HermesChat(private val http: OkHttpClient, private val url: String) {
         val id = ids.incrementAndGet()
         val reply = CompletableDeferred<JSONObject>()
         replies[id] = reply
-        socket.send(JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", method).put("params", params).toString())
-        val r = try { withTimeout(45_000) { reply.await() } } finally { replies.remove(id) }
+        val sent = socket.send(JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", method).put("params", params).toString())
+        if (!sent || closed) { // otherwise a dead line would only show after the full wait
+            replies.remove(id)
+            closed = true
+            throw HermesError("The connection to Hermes dropped.")
+        }
+        val r = try { withTimeoutOrNull(45_000) { reply.await() } } finally { replies.remove(id) }
+            ?: throw HermesError("Hermes took too long to answer.")
         r.optJSONObject("error")?.let { throw HermesError("Hermes refused $method: ${it.optString("message")}") }
         return r.getJSONObject("result")
     }

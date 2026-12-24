@@ -1,0 +1,86 @@
+package app.hermesglasses
+
+import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+
+enum class WakePhrase(val label: String, val word: String) {
+    Hermes("Hey Hermes", "hermes"), Computer("Hey Computer", "computer"), Jarvis("Hey Jarvis", "jarvis")
+}
+
+/** How answers should sound. */
+enum class Language(val label: String, val voice: String, val hermes: String) {
+    Bengaluru("Bengaluru mix (Kannada + English)",
+        "Speak the way people in Bengaluru do: easy, everyday Kannada mixed with English. Never Hindi or Hinglish unless asked to translate.",
+        "Answer in everyday Bengaluru style, casual Kannada (in Kannada script) mixed with common English words. No Hindi unless asked."),
+    English("English", "Speak English.", "Answer in English."),
+    Kannada("Kannada", "Speak everyday spoken Kannada.", "Answer in everyday spoken Kannada, in Kannada script."),
+    Hinglish("Hindi + English", "Speak casual Hindi mixed with English.", "Answer in casual Hindi mixed with English."),
+    Match("Whatever I speak", "Reply in the language the user just spoke.", "Answer in the language the user just used."),
+}
+
+enum class Ear(val label: String) { Glasses("Glasses"), Phone("Phone") }
+
+/** The user's choices. Nothing secret here: the sign-in is in [SecureStore]. */
+class Settings(context: Context) {
+    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val _mode = MutableStateFlow(read("mode", Mode.Assistant))
+    private val _wake = MutableStateFlow(prefs.getBoolean("wake", false))
+    private val _phrase = MutableStateFlow(read("phrase", WakePhrase.Hermes))
+    private val _tvHost = MutableStateFlow(prefs.getString("tv", "").orEmpty())
+    private val _language = MutableStateFlow(read("language", Language.Bengaluru))
+    private val _ear = MutableStateFlow(read("ear", Ear.Glasses))
+    val mode: StateFlow<Mode> = _mode
+    val language: StateFlow<Language> = _language
+    /** Which microphone waits for the wake phrase. */
+    val ear: StateFlow<Ear> = _ear
+    /** Whether the app waits for the wake phrase. */
+    val wake: StateFlow<Boolean> = _wake
+    val phrase: StateFlow<WakePhrase> = _phrase
+    val tvHost: StateFlow<String> = _tvHost
+
+    fun setMode(m: Mode) { _mode.value = m; prefs.edit().putString("mode", m.name).apply() }
+    fun setWake(on: Boolean) { _wake.value = on; prefs.edit().putBoolean("wake", on).apply() }
+    fun setPhrase(p: WakePhrase) { _phrase.value = p; prefs.edit().putString("phrase", p.name).apply() }
+    fun setLanguage(l: Language) { _language.value = l; prefs.edit().putString("language", l.name).apply() }
+    fun setEar(e: Ear) { _ear.value = e; prefs.edit().putString("ear", e.name).apply() }
+    fun setTvHost(h: String) { _tvHost.value = h.trim(); prefs.edit().putString("tv", h.trim()).apply() }
+
+    private inline fun <reified T : Enum<T>> read(name: String, otherwise: T): T =
+        enumValues<T>().firstOrNull { it.name == prefs.getString(name, null) } ?: otherwise
+}
+
+enum class Phase { Off, Preparing, Waiting, Connecting, Talking, Thinking, Ending }
+
+data class Line(val who: Who, val text: String)
+enum class Who { You, Hermes, App }
+
+/** What the screen shows. Kept in memory only: what you say is never written to the phone. */
+object Status {
+    private val _phase = MutableStateFlow(Phase.Off)
+    private val _lines = MutableStateFlow<List<Line>>(emptyList())
+    val phase: StateFlow<Phase> = _phase
+    val lines: StateFlow<List<Line>> = _lines
+
+    fun phase(p: Phase) {
+        if (_phase.value != p) Diag.log("phase: $p")
+        _phase.value = p
+    }
+    fun log(text: String) = add(Who.App, text)
+    fun add(who: Who, text: String) = _lines.update { (it + Line(who, text)).takeLast(100) }
+
+    /** Speech arrives a few words at a time: keep adding to the same bubble while one side talks. */
+    fun heard(who: Who, piece: String) = _lines.update { all ->
+        val last = all.lastOrNull()
+        if (last?.who == who) all.dropLast(1) + last.copy(text = last.text + piece)
+        else if (piece.isBlank()) all else (all + Line(who, piece.trimStart())).takeLast(100)
+    }
+    fun clear() { _lines.value = emptyList() }
+}
+
+/** Technical notes for the phone's own log. Never what was said. */
+object Diag {
+    fun log(text: String) { Log.i("HermesGlasses", text) }
+}

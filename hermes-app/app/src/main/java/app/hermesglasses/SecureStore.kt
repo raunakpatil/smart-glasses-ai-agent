@@ -11,7 +11,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** Small settings store. Values are encrypted with a key that never leaves the phone's Keystore. */
-class SecureStore(context: Context) {
+class SecureStore(context: Context) : Store {
     private val prefs = context.getSharedPreferences("hermes", Context.MODE_PRIVATE)
 
     private fun key(): SecretKey {
@@ -28,14 +28,14 @@ class SecureStore(context: Context) {
         }
     }
 
-    operator fun get(name: String): String? = runCatching {
+    override operator fun get(name: String): String? = runCatching {
         val raw = Base64.decode(prefs.getString(name, null) ?: return null, Base64.NO_WRAP)
         val cipher = Cipher.getInstance(MODE)
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw, 0, IV))
         String(cipher.doFinal(raw, IV, raw.size - IV), Charsets.UTF_8)
     }.getOrNull()
 
-    operator fun set(name: String, value: String?) {
+    override operator fun set(name: String, value: String?) {
         if (value == null) {
             prefs.edit().remove(name).apply()
             return

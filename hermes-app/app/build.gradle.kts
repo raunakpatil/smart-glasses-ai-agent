@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
@@ -9,25 +10,53 @@ android {
 
     defaultConfig {
         applicationId = "app.hermesglasses"
-        minSdk = 34
+        minSdk = 34 // Meta's glasses SDK needs Android 14
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 100
+        versionName = "1.0.0"
+        manifestPlaceholders["mwdat_application_id"] = "0"
+        manifestPlaceholders["mwdat_client_token"] = "0"
+        // Phones are arm64. The emulator checks build with -Pabi=x86_64.
+        ndk { abiFilters += (findProperty("abi") as String? ?: "arm64-v8a") }
     }
 
+    buildTypes {
+        release {
+            isMinifyEnabled = false // the Meta and Vosk libraries use reflection
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+    packaging { resources.excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF" }
+    androidResources { noCompress += listOf("mdl", "fst", "int", "dubm", "ie", "mat", "stats") }
     lint { checkReleaseBuilds = false }
+    buildFeatures { compose = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        unitTests.all { it.testLogging { events("passed", "failed", "skipped"); setExceptionFormat("full") } }
+    }
 }
 
 dependencies {
+    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.activity:activity-compose:1.9.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.github.webrtc-sdk:android:125.6422.07")
+    // The glasses' camera
+    implementation("com.meta.wearable:mwdat-core:1.0.1")
+    implementation("com.meta.wearable:mwdat-camera:1.0.1")
+    // The wake phrase, offline
+    implementation("com.alphacephei:vosk-android:0.3.75@aar")
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
+    // The phone's own certificate for the TV remote
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.78.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

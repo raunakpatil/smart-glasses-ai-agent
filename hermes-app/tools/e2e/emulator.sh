@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Runs the app on an emulator: screens, waiting for the wake phrase, a whole call, hang-up. Pictures and results go to $1.
+out=$1; mkdir -p "$out"; here=$(cd "$(dirname "$0")" && pwd); pkg=app.hermesglasses; ok=0
+say() { echo "$*" | tee -a "$out/results.txt"; }
+shot() { adb exec-out screencap -p > "$out/$1.png"; }
+phase() { adb logcat -d -s HermesGlasses:I | grep -o "phase: [A-Za-z]*" | tail -1; }
+await() { for _ in $(seq "$2"); do [ "$(phase)" = "phase: $1" ] && { say "PASS reached $1"; return 0; }; sleep 1; done; say "FAIL never reached $1 (last $(phase))"; ok=1; }
+open() { adb shell am start -W -n $pkg/.MainActivity "$@" >/dev/null; sleep 3; }
+
+nohup python3 "$here/voice.py" "$out/results.txt" > "$out/voice.log" 2>&1 & voice=$!
+adb install -r "$2" || exit 1
+adb logcat -c
+open; shot 1-sign-in
+adb shell am force-stop $pkg
+for p in RECORD_AUDIO BLUETOOTH_CONNECT BLUETOOTH_SCAN POST_NOTIFICATIONS; do adb shell pm grant $pkg android.permission.$p; done
+open --es preview http://10.0.2.2:9130; shot 2-talk
+for t in Modes Setup; do adb shell am force-stop $pkg; open --es preview http://10.0.2.2:9130 --es tab $t; shot 3-$t; done
+adb shell input swipe 500 1600 500 400 300; sleep 1; shot 4-Setup-lower
+adb shell input swipe 500 1600 500 200 300; sleep 1; shot 5-Setup-end
+adb shell am force-stop $pkg
+open --es preview http://10.0.2.2:9130 --ez wake true
+await Waiting 60; shot 6-waiting
+adb shell input keyevent KEYCODE_HOME; adb shell input keyevent KEYCODE_SLEEP; sleep 5
+[ "$(phase)" = "phase: Waiting" ] && say "PASS still listening with the screen off" || { say "FAIL stopped listening with the screen off"; ok=1; }
+adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; sleep 1
+open --ez talk true
+await Talking 60; shot 7-call
+for _ in $(seq 400); do grep -q DONE "$out/results.txt" && break; sleep 1; done
+shot 8-after-call
+wait $voice || ok=1
+await Waiting 40
+adb shell dumpsys notification --noredact | grep -q "timer has finished" && say "PASS timer rang" || { say "FAIL timer didn't ring"; ok=1; }
+if adb logcat -d | grep -E "FATAL EXCEPTION|Fatal signal" -A25 | grep -B2 -A25 -i "hermesglasses" > "$out/crash.txt"; then say "FAIL the app crashed"; ok=1; else say "PASS no crashes"; fi
+adb logcat -d -s HermesGlasses:I | tail -120 > "$out/app.log"
+[ $ok = 0 ] && say "ALL PASSED" || say "SOMETHING FAILED"
+exit 0

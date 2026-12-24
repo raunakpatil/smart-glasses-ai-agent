@@ -1,121 +1,187 @@
 package app.hermesglasses
 
 import android.Manifest
-import android.app.Activity
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
-import android.text.InputType
-import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import android.os.PowerManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.meta.wearable.dat.core.Wearables
+import com.meta.wearable.dat.core.types.Permission
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import android.provider.Settings as AndroidSettings
 
-/** The first test screen: address, sign in, talk. The real design comes later. */
-class MainActivity : Activity() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private lateinit var hermes: HermesClient
-    private lateinit var address: EditText
-    private lateinit var sign: Button
-    private lateinit var talk: Button
-    private lateinit var lines: TextView
+/** What the screens can do. */
+class Actions(
+    val talk: () -> Unit, val hangUp: () -> Unit, val wake: (Boolean) -> Unit,
+    val signIn: (String) -> Unit, val cancelSignIn: () -> Unit, val signOut: () -> Unit,
+    val connectGlasses: () -> Unit, val allowCamera: () -> Unit, val updateGlasses: () -> Unit, val testPhoto: () -> Unit,
+    val allowOpening: () -> Unit, val allowBackground: () -> Unit, val relisten: () -> Unit,
+)
+
+class MainActivity : ComponentActivity() {
+    private val app get() = application as GlassesApp
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var signingIn: Job? = null
+    private var afterMic: (() -> Unit)? = null
+
+    var signInBusy by mutableStateOf(false); private set
+    var photoBusy by mutableStateOf(false); private set
+    var notice by mutableStateOf<String?>(null)
+    /** Bumped whenever something outside the app may have changed (permissions, sign-in), so the screens look again. */
+    var version by mutableIntStateOf(0); private set
+    var tab by mutableStateOf(Tab.Talk)
+
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val next = afterMic
+        afterMic = null
+        if (allowed(Manifest.permission.RECORD_AUDIO)) next?.invoke()
+        else notice = "Hermes needs the microphone to hear you. Allow it in the phone's settings for this app."
+        version++
+    }
+    private val askNearby = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        GlassesCamera.refreshPermissions()
+        if (allowed(Manifest.permission.BLUETOOTH_CONNECT)) register()
+        else notice = "Allow Nearby devices so the app can find your glasses."
+        version++
+    }
+    private val askCamera = registerForActivityResult(Wearables.RequestPermissionContract()) { version++ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        hermes = HermesClient(SecureStore(this), Status::log)
-        val pad = (20 * resources.displayMetrics.density).toInt()
-        address = EditText(this).apply {
-            hint = "Your Hermes address (….agents.nousresearch.com)"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            isSingleLine = true
-            setText(hermes.address)
+        intent.getStringExtra("tab")?.let { name -> Tab.entries.firstOrNull { it.name == name }?.let { tab = it } }
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) forTests(intent)
+        val actions = Actions(
+            talk = { withMic { CallService.talk(this) } },
+            hangUp = { CallService.hangUp(this) },
+            wake = ::setWake,
+            signIn = ::signIn,
+            cancelSignIn = { signingIn?.cancel() },
+            signOut = { CallService.off(this); app.hermes.signOut(); app.settings.setWake(false); Status.clear(); version++ },
+            connectGlasses = ::connectGlasses,
+            allowCamera = { safely { askCamera.launch(Permission.CAMERA) } },
+            updateGlasses = { safely { Wearables.openDATGlassesAppUpdate(this) } },
+            testPhoto = ::testPhoto,
+            allowOpening = { safely { startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) } },
+            allowBackground = { safely { startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } },
+            relisten = { if (app.settings.wake.value && Status.phase.value in listOf(Phase.Preparing, Phase.Waiting)) CallService.listen(this) },
+        )
+        setContent { HermesUi(app, this, actions) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) forTests(intent)
+        safely { Wearables.handleIntent(intent) { } }
+    }
+
+    /** Test builds only: a pretend sign-in, so an emulator can try the screens and a call. See tools/e2e/emulator.sh. */
+    private fun forTests(intent: Intent) {
+        intent.getStringExtra("preview")?.let {
+            val store = SecureStore(this)
+            store["address"] = it
+            listOf("access", "refresh", "provider").forEach { name -> store[name] = "preview" }
+            store["expires"] = "99999999999"
         }
-        sign = Button(this).apply { setOnClickListener { if (hermes.signedIn) signOut() else signIn() } }
-        talk = Button(this).apply { setOnClickListener { if (Status.inCall.value) CallService.stop(this@MainActivity) else startCall() } }
-        lines = TextView(this).apply { textSize = 15f; setTextColor(Color.LTGRAY); setTextIsSelectable(true) }
-        val scroll = ScrollView(this).apply { addView(lines) }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(16, 20, 37))
-            setOnApplyWindowInsetsListener { v, insets ->
-                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime())
-                v.setPadding(pad, pad + bars.top, pad, pad + bars.bottom)
-                insets
-            }
-            addView(TextView(context).apply { text = getString(R.string.app_name); textSize = 26f; setTextColor(Color.WHITE) })
-            addView(address, MATCH_PARENT, WRAP_CONTENT)
-            addView(sign, MATCH_PARENT, WRAP_CONTENT)
-            addView(talk, MATCH_PARENT, WRAP_CONTENT)
-            addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        })
-        scope.launch {
-            combine(Status.lines, Status.inCall) { l, c -> l to c }.collect { (l, _) ->
-                lines.text = l.joinToString("\n\n")
-                scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
-                refresh()
-            }
-        }
+        if (intent.getBooleanExtra("wake", false)) app.settings.setWake(true)
+        if (intent.getBooleanExtra("talk", false)) CallService.talk(this)
     }
 
     override fun onResume() {
         super.onResume()
-        refresh()
-    }
-
-    private fun refresh() {
-        val busy = signingIn?.isActive == true
-        sign.text = if (busy) "Waiting for sign-in…" else if (hermes.signedIn) "Sign out" else "Sign in with Hermes"
-        sign.isEnabled = !busy && !Status.inCall.value
-        address.isEnabled = !hermes.signedIn && !busy
-        talk.text = if (Status.inCall.value) "Hang up" else "Talk to Hermes"
-        talk.isEnabled = hermes.signedIn
-    }
-
-    private fun signIn() {
-        hermes.address = address.text.toString()
-        address.setText(hermes.address)
-        signingIn = scope.launch {
-            try {
-                hermes.signIn { startActivity(Intent(Intent.ACTION_VIEW, it)) }
-            } catch (e: Exception) {
-                Status.log("Sign-in didn't work: ${e.message ?: e.javaClass.simpleName}")
-            }
-        }.also { it.invokeOnCompletion { runOnUiThread { refresh() } } }
-        refresh()
-    }
-
-    private fun signOut() {
-        hermes.signOut()
-        Status.log("Signed out on this phone")
-        refresh()
-    }
-
-    private fun startCall() {
-        val wanted = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
-            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (Manifest.permission.RECORD_AUDIO in wanted) requestPermissions(wanted.toTypedArray(), 1) else CallService.start(this)
-    }
-
-    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
-        super.onRequestPermissionsResult(code, permissions, results)
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) CallService.start(this)
-        else Status.log("Hermes needs the microphone to hear you.")
+        GlassesCamera.refreshPermissions()
+        version++
+        // Android stops the microphone when the phone restarts; opening the app brings listening back.
+        if (app.settings.wake.value && app.hermes.signedIn && Status.phase.value == Phase.Off && allowed(Manifest.permission.RECORD_AUDIO)) {
+            safely { CallService.listen(this) }
+        }
     }
 
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
+    }
+
+    fun allowed(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    val unrestricted get() = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+
+    private fun withMic(then: () -> Unit) {
+        val wanted = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
+            .filterNot(::allowed)
+        if (Manifest.permission.RECORD_AUDIO in wanted || Manifest.permission.BLUETOOTH_CONNECT in wanted) {
+            afterMic = then
+            askMic.launch(wanted.toTypedArray())
+        } else safely(then)
+    }
+
+    private fun setWake(on: Boolean) {
+        if (on) withMic { app.settings.setWake(true); CallService.listen(this) }
+        else {
+            app.settings.setWake(false)
+            if (Status.phase.value in listOf(Phase.Preparing, Phase.Waiting)) CallService.off(this)
+        }
+    }
+
+    private fun signIn(address: String) {
+        app.hermes.address = address
+        notice = null
+        signInBusy = true
+        signingIn = scope.launch {
+            try {
+                app.hermes.signIn { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                notice = "Sign-in didn't work: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                signInBusy = false
+                version++
+            }
+        }
+    }
+
+    private fun connectGlasses() {
+        val missing = listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN).filterNot(::allowed)
+        if (missing.isEmpty()) register() else askNearby.launch(missing.toTypedArray())
+    }
+
+    private fun register() = safely { Wearables.startRegistration(this) }
+
+    private fun testPhoto() {
+        photoBusy = true
+        scope.launch {
+            try {
+                GlassesCamera.takePhoto()
+                notice = null
+            } catch (e: Exception) {
+                notice = (e as? CameraException)?.message ?: "The glasses didn't answer. Put them on and try again."
+            } finally {
+                photoBusy = false
+            }
+        }
+    }
+
+    private fun safely(run: () -> Unit) {
+        try { run() } catch (e: Exception) {
+            Diag.log("screen: $e")
+            notice = "That didn't open: ${e.message ?: e.javaClass.simpleName}"
+        }
     }
 }

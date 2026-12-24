@@ -1,0 +1,135 @@
+"""A stand-in Hermes whose voice line is a real WebRTC call. It plays a scripted user to the app on the emulator and checks every reply.
+Usage: voice.py results.txt   (exits 0 when every check passed)"""
+import asyncio, json, sys, time
+from aiohttp import web
+from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+from aiortc.mediastreams import AudioStreamTrack
+
+out, results, finished = sys.argv[1], [], asyncio.Event()
+calls, released, asked, audio = 0, [], [], 0
+
+def check(name, ok, detail=""):
+    results.append(ok)
+    line = f"{'PASS' if ok else 'FAIL'} {name} {detail}".strip()
+    print(line, flush=True)
+    open(out, "a").write(line + "\n")
+
+async def hear(track):
+    global audio
+    try:
+        while True:
+            await track.recv()
+            audio += 1
+    except Exception:
+        pass
+
+async def session(request):
+    global calls
+    body = await request.json()
+    calls += 1
+    n = calls
+    notes = json.dumps(body.get("history", []))
+    pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    pc.addTrack(AudioStreamTrack())
+    pc.on("track", lambda t: asyncio.ensure_future(hear(t)))
+    pc.on("connectionstatechange", lambda: print(f"call {n}: {pc.connectionState}", flush=True))
+
+    @pc.on("datachannel")
+    def on_channel(ch):
+        replies = asyncio.Queue()
+        ch.on("message", lambda m: replies.put_nowait(json.loads(m)))
+        asyncio.ensure_future(first(ch, replies, notes) if n == 1 else second(ch, replies, notes))
+
+    await pc.setRemoteDescription(RTCSessionDescription(body["sdp"], "offer"))
+    await pc.setLocalDescription(await pc.createAnswer())
+    return web.json_response({"ok": True, "transport": {"sdp": pc.localDescription.sdp}, "protocol": "frameless_bidi",
+                              "greeting": "Hello there" if n == 1 else "", "release_id": f"call-{n}"})
+
+def heard(ch, text):
+    ch.send(json.dumps({"type": "input_transcript.added", "item": {"text": text}}))
+
+async def ask(ch, replies, number, text):
+    heard(ch, text)
+    ch.send(json.dumps({"type": "delegation.created", "item": {"type": "delegation", "target": "client", "id": f"d{number}"}}))
+    said, end = "", time.time() + 60
+    while time.time() < end:
+        try:
+            m = await asyncio.wait_for(replies.get(), 4 if said else 60)
+        except asyncio.TimeoutError:
+            break
+        if m.get("delegation_item_id") == f"d{number}":
+            said += m["content"][0]["text"]
+    ch.send(json.dumps({"type": "output_transcript.added", "item": {"text": said}}))
+    return said
+
+async def first(ch, replies, notes):
+    try:
+        hello = await asyncio.wait_for(replies.get(), 20)
+        check("greeting is spoken", hello.get("type") == "session.context.append" and "Hello there" in json.dumps(hello))
+        check("voice gets the glasses instructions", "smart glasses" in notes and '"developer"' in notes)
+        r = await ask(ch, replies, 1, "Set a timer for twenty seconds"); check("timer", r == "Timer set for 20 seconds.", r)
+        r = await ask(ch, replies, 2, "What's the weather today?"); check("question goes to Hermes", r == "Fake answer 1." and "weather" in asked[-1], r)
+        r = await ask(ch, replies, 3, "What am I looking at?"); check("camera problem is explained", r.startswith("I couldn't take a photo"), r)
+        r = await ask(ch, replies, 4, "Turn the TV off"); check("TV not paired is explained", "isn't connected" in r, r)
+        for ws in list(sockets): await ws.close()
+        await asyncio.sleep(1)
+        r = await ask(ch, replies, 5, "Tell me a joke"); check("recovers from a dropped Hermes line", r.startswith("Fake answer"), r)
+        r = await ask(ch, replies, 6, "ಕನ್ನಡ " * 3); check("long Kannada answer arrives whole", r == KANNADA, f"{len(r)} letters")
+        check("microphone sound reaches the voice", audio > 100, f"{audio} frames")
+        r = await ask(ch, replies, 7, "Switch to translator mode"); check("mode switch is confirmed", r.startswith("Translator mode"), r)
+        await asyncio.sleep(40)
+        if calls < 2: check("call reopens in the new mode", False); finished.set()
+    except Exception as e:
+        check("first call", False, repr(e)); finished.set()
+
+async def second(ch, replies, notes):
+    try:
+        check("call reopens in the new mode", "TRANSLATOR MODE" in notes)
+        check("first call was released", released == ["call-1"], str(released))
+        await asyncio.sleep(4)
+        heard(ch, "Okay, bye")
+        for _ in range(20):
+            await asyncio.sleep(1)
+            if "call-2" in released: break
+        check("bye hangs up", "call-2" in released, str(released))
+        await asyncio.sleep(1)
+    except Exception as e:
+        check("second call", False, repr(e))
+    finished.set()
+
+KANNADA = "ನಮಸ್ಕಾರ ಗುರು, today weather ಚೆನ್ನಾಗಿದೆ. " * 25
+sockets = set()
+
+async def chat(request):
+    ws = web.WebSocketResponse(); await ws.prepare(request); sockets.add(ws)
+    async for m in ws:
+        q = json.loads(m.data); p = q.get("params", {}); r = {}
+        if q["method"] == "session.create": r = {"session_id": "s"}
+        if q["method"] == "prompt.submit":
+            asked.append(p["text"]); r = {"admission_id": f"a{len(asked)}"}
+        await ws.send_str(json.dumps({"jsonrpc": "2.0", "id": q["id"], "result": r}))
+        if "admission_id" in r:
+            text = KANNADA if "ಕನ್ನಡ" in p["text"] else f"Fake answer {len(asked)}."
+            await ws.send_str(json.dumps({"jsonrpc": "2.0", "method": "event", "params": {"type": "message.complete", **r, "payload": {"text": text}}}))
+    sockets.discard(ws)
+    return ws
+
+async def release(request):
+    released.append((await request.json())["release_id"]); return web.json_response({"ok": True})
+
+async def status(request): return web.json_response({"ok": True})
+async def ticket(request): return web.json_response({"ticket": "t"})
+
+async def main():
+    app = web.Application()
+    app.add_routes([web.get("/api/status", status), web.post("/api/audio/voice-live/session", session),
+                    web.post("/api/audio/voice-live/release", release), web.get("/api/ws", chat),
+                    web.post("/api/auth/ws-ticket", ticket)])
+    run = web.AppRunner(app); await run.setup(); await web.TCPSite(run, "0.0.0.0", 9130).start()
+    print("stand-in Hermes is up", flush=True)
+    try: await asyncio.wait_for(finished.wait(), 420)
+    except asyncio.TimeoutError: check("finished in time", False)
+    open(out, "a").write("DONE\n")
+    sys.exit(0 if results and all(results) else 1)
+
+asyncio.run(main())

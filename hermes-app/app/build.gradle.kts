@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "app.hermesglasses"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "app.hermesglasses"

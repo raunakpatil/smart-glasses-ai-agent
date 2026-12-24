@@ -1,0 +1,25 @@
+name: Wake phrase check
+
+on:
+  push:
+    paths: ["hermes-app/tools/wake_check.py", ".github/workflows/wake-check.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [vosk-model-small-en-in-0.4, vosk-model-small-en-us-0.15]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng
+          pip install -q vosk numpy
+          curl -sSLO https://alphacephei.com/vosk/models/${{ matrix.model }}.zip && unzip -q ${{ matrix.model }}.zip
+          python hermes-app/tools/wake_check.py ${{ matrix.model }}

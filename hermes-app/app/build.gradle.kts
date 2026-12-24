@@ -26,8 +26,10 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
-    packaging { resources.excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF" }
-    androidResources { noCompress += listOf("mdl", "fst", "int", "dubm", "ie", "mat", "stats") }
+    packaging {
+        resources.excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+        jniLibs.useLegacyPackaging = true // compressed, so the download stays under GitHub's 100 MB limit
+    }
     lint { checkReleaseBuilds = false }
     buildFeatures { compose = true }
 

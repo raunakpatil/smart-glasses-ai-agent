@@ -59,7 +59,8 @@ async def ask(ch, replies, number, text):
             break
         if m.get("delegation_item_id") == f"d{number}":
             said += m["content"][0]["text"]
-    ch.send(json.dumps({"type": "output_transcript.added", "item": {"text": said}}))
+    if ch.readyState == "open":  # changing mode closes the call
+        ch.send(json.dumps({"type": "output_transcript.added", "item": {"text": said}}))
     return said
 
 async def first(ch, replies, notes):

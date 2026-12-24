@@ -48,7 +48,7 @@ jobs:
           ./gradlew --no-daemon testDebugUnitTest assembleRelease
           ./gradlew --no-daemon assembleDebug -Pabi=x86_64
           mkdir -p /tmp/apks && cp app/build/outputs/apk/release/app-release.apk /tmp/apks/HermesGlasses.apk && cp app/build/outputs/apk/debug/app-debug.apk /tmp/apks/emulator.apk
-          ls -l /tmp/apks
+          ls -l /tmp/apks; unzip -lv /tmp/apks/HermesGlasses.apk | sort -k3 -n -r | sed -n 1,14p | sed 's/^/size: /'
           "$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs /tmp/apks/HermesGlasses.apk | head -3
       - uses: actions/upload-artifact@v4
         with: { name: apks, path: /tmp/apks, if-no-files-found: error }

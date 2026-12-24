@@ -859,6 +859,13 @@ fun GlassesCameraSection(screen: MainActivity, actions: Actions) {
         }
 
         if (message.isNotEmpty()) { Spacer(Modifier.height(10.dp)); Note(message) }
+        val trace by GlassesCamera.trace.collectAsState()
+        if (message.startsWith("Error") && trace.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            MonoLabel("What happened")
+            Spacer(Modifier.height(4.dp))
+            Text(trace.joinToString("\n"), style = MaterialTheme.typography.bodySmall, color = ink.onCard2)
+        }
         if (needsUpdate) { Spacer(Modifier.height(8.dp)); GhostPill("Update the glasses' software", actions.updateGlasses) }
         photo?.let {
             Spacer(Modifier.height(12.dp))

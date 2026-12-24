@@ -129,8 +129,6 @@ class LiveCall(
     private suspend fun connect() {
         hermes.wake()
         audio.start()
-        GlassesCamera.pauseCallAudio = audio::pauseForCamera
-        GlassesCamera.resumeCallAudio = audio::resumeAfterCamera
         // Opened alongside the call, so the first answer doesn't wait for it. If it fails, the first question tries again.
         scope.launch { runCatching { chat = openChat() } }
         PeerConnectionFactory.initialize(
@@ -361,8 +359,6 @@ class LiveCall(
         Status.phase(Phase.Ending)
         scope.launch {
             withContext(NonCancellable) {
-                GlassesCamera.pauseCallAudio = null
-                GlassesCamera.resumeCallAudio = null
                 connecting?.cancelAndJoin() // nothing may still be building the call while it's taken apart
                 runCatching { send(Wire.close()) }
                 delay(200)
@@ -445,6 +441,9 @@ class AudioRoute(context: Context, private val log: (String) -> Unit) {
     fun start() {
         if (active) return
         active = true
+        // Whoever holds the glasses' microphone, a call or the wake phrase, has to let go of it for a photo.
+        GlassesCamera.pauseCallAudio = ::pauseForCamera
+        GlassesCamera.resumeCallAudio = ::resumeAfterCamera
         am.mode = AudioManager.MODE_IN_COMMUNICATION
         choose()
         am.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
@@ -454,16 +453,22 @@ class AudioRoute(context: Context, private val log: (String) -> Unit) {
         if (!active) return
         paused = true
         am.clearCommunicationDevice()
+        am.mode = AudioManager.MODE_NORMAL // in call mode, Android would keep or reopen the glasses' microphone link
     }
 
     fun resumeAfterCamera() {
         paused = false
-        if (active) choose()
+        if (!active) return
+        am.mode = AudioManager.MODE_IN_COMMUNICATION
+        choose()
     }
 
     fun stop() {
         if (!active) return // stopping twice would take the sound from whoever has it now
         active = false
+        paused = false
+        GlassesCamera.pauseCallAudio = null
+        GlassesCamera.resumeCallAudio = null
         am.unregisterAudioDeviceCallback(callback)
         am.clearCommunicationDevice()
         am.mode = AudioManager.MODE_NORMAL

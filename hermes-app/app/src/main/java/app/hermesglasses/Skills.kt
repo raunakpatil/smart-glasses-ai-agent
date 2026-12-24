@@ -140,7 +140,8 @@ object Skills {
         "\\blooking at\\b", "\\bwhat (?:do|can) you see\\b", "\\b(?:what(?:'s| is)|who(?:'s| is)) (?:this|that|in front of me|these|those)\\b",
         "\\bwhat (?:kind|type|brand|breed|car|plant|flower|dish|food|building|place|bird|tree) (?:of \\w+ )?(?:is|are) (?:this|that|it|these|those)\\b",
         "\\b(?:read|translate|describe|identify|check|scan) (?:this|that|it|these|the (?:sign|menu|label|page|board|screen))\\b",
-        "\\bcan you see\\b", "\\btake a (?:photo|picture|look)\\b", "\\b(?:have|take) a look\\b", "\\blook at (?:this|that|it|these|the|my)\\b",
+        "\\bcan you see\\b", "\\b(?:take|click|snap|capture|get|tegi|tegedu|tegibeku)\\b.{0,25}\\b(?:photos?|pictures?|pics?|snaps?|selfie|look)\\b", "\\b(?:photo|picture|pic) (?:tegi|togo|tegedu|click|madi|maadi)\\w*",
+        "\\b(?:use|open|check|through) (?:the |my |your )?(?:glasses |glasses' )?camera\\b", "\\b(?:in front of|around) me\\b", "ಫೋಟೋ|ಫೊಟೊ", "\\b(?:have|take) a look\\b", "\\blook at (?:this|that|it|these|the|my)\\b",
         "\\bwhat (?:does|do) (?:this|that|it) (?:say|mean)\\b", "\\b(?:best|next|my) move\\b", "\\bwhich (?:card|piece)\\b",
         "\\bhow (?:much|many) (?:is|are|calories).*\\b(?:this|these|that)\\b",
         // Kannada in English letters, and in Kannada script

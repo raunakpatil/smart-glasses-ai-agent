@@ -1,19 +1,25 @@
 package app.hermesglasses
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothHeadset
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
 import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.YuvImage
 import android.media.ExifInterface
 import android.os.SystemClock
-import com.meta.wearable.dat.camera.Camera
 import com.meta.wearable.dat.camera.addCamera
-import com.meta.wearable.dat.camera.photo.Photo
-import com.meta.wearable.dat.camera.photo.types.PhotoQuality
-import com.meta.wearable.dat.camera.photo.types.PhotoResolution
-import com.meta.wearable.dat.camera.photo.types.PhotoState
+import com.meta.wearable.dat.camera.types.PhotoData
+import com.meta.wearable.dat.camera.types.StreamConfiguration
+import com.meta.wearable.dat.camera.types.StreamState
+import com.meta.wearable.dat.camera.types.VideoQuality
 import com.meta.wearable.dat.core.Wearables
 import com.meta.wearable.dat.core.selectors.SpecificDeviceSelector
 import com.meta.wearable.dat.core.session.DeviceSession
@@ -30,22 +36,19 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** [needsGlassesUpdate]: the glasses' software must be updated in the Meta AI app before apps can use the camera. */
@@ -57,9 +60,11 @@ private fun explain(error: DeviceSessionError?): CameraException {
     val meta = deviceId?.let { Wearables.devicesMetadata[it]?.value }
     return when (error) {
         DeviceSessionError.DAT_APP_ON_THE_GLASSES_UPDATE_REQUIRED, DeviceSessionError.INSUFFICIENT_SDK_VERSION ->
-            CameraException("The glasses need a software update before Kish can use the camera. Tap Update glasses.", needsGlassesUpdate = true)
+            CameraException("The glasses need a software update before Kish can use the camera. In Devices, tap Update the glasses' software.", needsGlassesUpdate = true)
         DeviceSessionError.CAPABILITY_DENIED ->
             CameraException("Camera access isn't allowed in Meta AI app. Open Devices and tap Allow camera.")
+        DeviceSessionError.DEVICE_NOT_WORN -> CameraException("The glasses say they aren't being worn. Put them on and try again.")
+        DeviceSessionError.NOT_REGISTERED -> CameraException("Kish isn't connected to the Meta AI app. Open Devices and tap Connect glasses.")
         DeviceSessionError.NO_ELIGIBLE_DEVICE -> when {
             Wearables.registrationState.value != RegistrationState.REGISTERED ->
                 CameraException("Kish isn't connected to the Meta AI app. Open Devices and tap Connect glasses.")
@@ -84,7 +89,7 @@ private fun explain(error: DeviceSessionError?): CameraException {
             CameraException("Another app is using the glasses' camera.")
         DeviceSessionError.SESSION_ENDED_BY_DEVICE ->
             CameraException(
-                "The glasses ended the camera session. Their software may need an update: tap Update glasses.",
+                "The glasses ended the camera session. Their software may need an update: update them in Devices.",
                 needsGlassesUpdate = true,
             )
         null -> CameraException("The glasses ended the session.")
@@ -92,21 +97,18 @@ private fun explain(error: DeviceSessionError?): CameraException {
     }
 }
 
-/** The session, camera and photo capability that belong together. */
-private class OpenCamera(
-    val session: DeviceSession,
-    val camera: Camera,
-    val photo: Photo,
-)
-
 /**
  * Takes photos with the glasses' camera through Meta's Wearables SDK. The user first connects Kish
  * to the Meta AI app (registration) and allows camera access; both are buttons on the Devices tab.
  *
  * Meta's SDK needs BLUETOOTH_SCAN to keep seeing the glasses. Without it the first session can work
  * and every later one fails with "The glasses aren't connected" while the link stays DISCONNECTED.
- * Starting a camera session also fights the glasses' HFP/SCO call link, so [pauseCallAudio] lets the
- * voice controller drop it for the handshake and bring it back afterwards.
+ *
+ * The glasses can't use their camera while their microphone is on a Bluetooth call link (SCO): they end the camera
+ * session, or the photo never arrives (meta-wearables-dat-android issues 192, 206 and 279). So the call link is
+ * dropped for the whole photo, from before the session opens until the picture is here, and not just for the start.
+ *
+ * Photos go through the video stream, which Meta's own BirdSpotter sample describes as the path proven on real glasses.
  */
 object GlassesCamera {
     val registration: StateFlow<RegistrationState> get() = Wearables.registrationState
@@ -133,12 +135,6 @@ object GlassesCamera {
     @Volatile
     private var lastExifOrientation = Int.MIN_VALUE
 
-    // A standalone photo keeps its session open briefly. The glasses can take ~10 s to accept a
-    // new session after the previous one closes, so rapid follow-up shots reuse this one.
-    @Volatile private var standby: OpenCamera? = null
-    @Volatile private var standbyAt = 0L
-    @Volatile private var standbyJob: Job? = null
-
     // Holds the latest photo for UI previews (StateFlow)
     private val _latestPhotoFlow = MutableStateFlow<ByteArray?>(null)
     val latestPhotoFlow: StateFlow<ByteArray?> = _latestPhotoFlow
@@ -146,13 +142,31 @@ object GlassesCamera {
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError
 
-    private const val CALL_AUDIO_SETTLE_MS = 350L
+    private const val CALL_LINK_DOWN_MS = 5_000L
+    private const val CALL_LINK_SETTLE_MS = 800L
     private const val LINK_WAIT_MS = 8_000L
     private const val SESSION_START_TIMEOUT_MS = 15_000L
-    private const val CAMERA_START_TIMEOUT_MS = 8_000L
-    private const val MAX_RETRY_BACKOFF_MS = 3_000L
-    /** How long a standalone photo keeps its session open for a quick follow-up shot. */
-    private const val STANDBY_IDLE_MS = 45_000L
+    private const val STREAM_START_TIMEOUT_MS = 12_000L
+    private const val CAPTURE_TIMEOUT_MS = 9_000L
+    private const val ATTEMPTS_MS = 35_000L
+
+    private val _trace = MutableStateFlow<List<String>>(emptyList())
+    /** What happened during the last photo, step by step, so a failure on real glasses can be understood from a screenshot. */
+    val trace: StateFlow<List<String>> = _trace
+    private var traceStart = 0L
+
+    private fun note(text: String) {
+        Diag.log("camera: $text")
+        _trace.value = (_trace.value + "%.1fs %s".format((SystemClock.elapsedRealtime() - traceStart) / 1000f, text)).takeLast(30)
+    }
+
+    /** Android's view of the headset, the only reliable way to know the call link is really down. */
+    @Volatile private var headset: BluetoothHeadset? = null
+
+    @SuppressLint("MissingPermission") // checked just before
+    private fun callLinkUp(): Boolean? = try {
+        headset?.let { h -> h.connectedDevices.any { h.isAudioConnected(it) } }
+    } catch (_: SecurityException) { null }
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -161,6 +175,12 @@ object GlassesCamera {
 
     fun refreshPermissions() {
         _nearbyGranted.value = nearbyPermissionsGranted()
+        if (_nearbyGranted.value && headset == null) runCatching {
+            appContext.getSystemService(BluetoothManager::class.java)?.adapter?.getProfileProxy(appContext, object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) { headset = proxy as? BluetoothHeadset }
+                override fun onServiceDisconnected(profile: Int) { headset = null }
+            }, BluetoothProfile.HEADSET)
+        }
     }
 
     private fun nearbyPermissionsGranted(): Boolean {
@@ -170,135 +190,151 @@ object GlassesCamera {
     }
 
     /** One photo from the glasses, as a JPEG at most [maxSide] pixels on its longest side. */
-    suspend fun takePhoto(maxSide: Int = 1024): ByteArray = withTimeout(45_000) {
-        mutex.withLock {
+    suspend fun takePhoto(maxSide: Int = 1024): ByteArray = mutex.withLock {
+        traceStart = SystemClock.elapsedRealtime()
+        _trace.value = emptyList()
+        try {
+            if (!nearbyPermissionsGranted()) {
+                throw CameraException("Kish needs the Nearby Devices permission to find the glasses. Open Devices and tap Connect glasses.")
+            }
+            if (registration.value != RegistrationState.REGISTERED) {
+                throw CameraException("Kish isn't connected to the Meta AI app yet (Devices tab)")
+            }
+            pauseCallAudio?.invoke()
             try {
-                if (!nearbyPermissionsGranted()) {
-                    throw CameraException(
-                        "Kish needs the Nearby Devices permission to find and reconnect to the glasses. " +
-                            "Open Devices and tap Allow Nearby Devices."
-                    )
-                }
-                if (registration.value != RegistrationState.REGISTERED) {
-                    throw CameraException("Kish isn't connected to the Meta AI app yet (Devices tab)")
-                }
-
-                val open = reusableOrOpenCamera()
-                var keep = false
-                try {
-                    val jpeg = capture(open.photo)
-                    val scaled = shrink(jpeg, maxSide)
-                    _latestPhotoFlow.value = scaled
-                    _lastError.value = null
-                    keep = true
-                    Diag.log("takePhoto: standalone photo captured (${scaled.size / 1024} KB)")
-                    scaled
-                } finally {
-                    if (keep) keepStandby(open) else closeCamera(open)
-                }
-            } catch (e: CameraException) {
-                _lastError.value = e.message
-                throw e
+                val stillUp = !awaitCallLinkDown()
+                val jpeg = shrink(attempts(stillUp), maxSide)
+                _latestPhotoFlow.value = jpeg
+                _lastError.value = null
+                note("done, ${jpeg.size / 1024} KB")
+                jpeg
+            } finally {
+                resumeCallAudio?.invoke()
             }
+        } catch (e: CameraException) {
+            note("gave up: ${e.message}")
+            _lastError.value = e.message
+            throw e
         }
     }
 
-    /** Reuses the session left open by a recent standalone photo, or opens a new one. */
-    private suspend fun reusableOrOpenCamera(): OpenCamera {
-        val existing = standby
-        if (existing != null &&
-            SystemClock.elapsedRealtime() - standbyAt < STANDBY_IDLE_MS &&
-            existing.session.state.value == DeviceSessionState.STARTED &&
-            existing.photo.state.value == PhotoState.STARTED
-        ) {
-            Diag.log("takePhoto: reusing open camera session")
-            standbyJob?.cancel()
-            standbyJob = null
-            return existing
-        }
-        closeStandby()
-        return openCamera(maxWaitMs = 25_000L)
+    /** False when something keeps the call link open even after this app let go of it. */
+    private suspend fun awaitCallLinkDown(): Boolean {
+        val wasUp = callLinkUp()
+        note("glasses' microphone link: ${when (wasUp) { true -> "on, switching it off"; false -> "off"; null -> "unknown" }}")
+        if (wasUp == false && pauseCallAudio == null) return true
+        val down = withTimeoutOrNull(CALL_LINK_DOWN_MS) {
+            if (callLinkUp() == null) delay(1_500) else while (callLinkUp() == true) delay(100)
+            true
+        } == true
+        note(if (down) "microphone link is off" else "microphone link is still on")
+        delay(CALL_LINK_SETTLE_MS)
+        return down
     }
 
-    /** Keeps a successful standalone session open for [STANDBY_IDLE_MS]. */
-    private fun keepStandby(open: OpenCamera) {
-        standby = open
-        standbyAt = SystemClock.elapsedRealtime()
-        standbyJob?.cancel()
-        standbyJob = scope.launch {
-            delay(STANDBY_IDLE_MS)
-            mutex.withLock {
-                if (standby === open) {
-                    standby = null
-                    standbyJob = null
-                    Diag.log("takePhoto: closing idle camera session")
-                    closeCamera(open)
-                }
-            }
-        }
-    }
-
-    /** Closes the standby session. The caller must hold [mutex]. */
-    private suspend fun closeStandby() {
-        val open = standby ?: return
-        standby = null
-        standbyJob?.cancel()
-        standbyJob = null
-        closeCamera(open)
-    }
-
-    private suspend fun openCamera(maxWaitMs: Long): OpenCamera {
-        val deadline = SystemClock.elapsedRealtime() + maxWaitMs
+    private suspend fun attempts(callLinkStillUp: Boolean): ByteArray {
+        val deadline = SystemClock.elapsedRealtime() + ATTEMPTS_MS
+        var last: CameraException? = null
         var attempt = 0
-        var lastError: Exception? = null
-
         while (SystemClock.elapsedRealtime() < deadline) {
             attempt++
-            val paused = pauseCallAudio
-            paused?.invoke()
+            note("try $attempt")
             try {
-                // The call link (HFP/SCO) and the camera link share the glasses' Bluetooth
-                // connection; give Android a moment to actually tear SCO down.
-                if (paused != null) delay(CALL_AUDIO_SETTLE_MS)
-
-                val remaining = deadline - SystemClock.elapsedRealtime()
-                val deviceId = awaitConnectedDevice(minOf(LINK_WAIT_MS, maxOf(1_000L, remaining)))
-                    ?: throw CameraException(unavailableMessage())
-
-                val session = openSession(deviceId)
+                val device = awaitConnectedDevice(LINK_WAIT_MS) ?: throw CameraException(unavailableMessage())
+                val session = openSession(device)
+                note("session open")
                 try {
-                    val camera = session.addCamera().getOrNull()
-                        ?: throw CameraException("Couldn't use the glasses' camera. Is camera access allowed?")
-                    val photo = camera.photo
-                    val started = withTimeoutOrNull(CAMERA_START_TIMEOUT_MS) {
-                        photo.state.first { it == PhotoState.STARTED }
-                    }
-                    if (started == null) {
-                        try { camera.stop() } catch (_: Exception) {}
-                        throw CameraException("The glasses' camera didn't start in time.")
-                    }
-                    Diag.log("camera: session started (attempt $attempt)")
-                    return OpenCamera(session, camera, photo)
-                } catch (e: Exception) {
+                    return photograph(session)
+                } finally {
                     stopSession(session)
-                    throw e
+                    note("session closed")
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                lastError = e
-                Diag.log("camera: attempt $attempt failed: ${e.message}")
-            } finally {
-                resumeCallAudio?.invoke()
+                val problem = e as? CameraException ?: CameraException(e.message ?: e.javaClass.simpleName)
+                note("failed: ${problem.message}")
+                last = problem
+                if (problem.needsGlassesUpdate) break // trying again won't update them
             }
-
-            val remaining = deadline - SystemClock.elapsedRealtime()
-            if (remaining > 0) {
-                delay(minOf(MAX_RETRY_BACKOFF_MS, 500L * attempt).coerceAtMost(remaining))
-            }
+            delay(minOf(3_000L, 1_000L * attempt)) // the glasses need a moment before they accept another session
         }
+        if (callLinkStillUp) {
+            throw CameraException("The glasses' microphone is in use by a phone call or another app, such as Ronie. Close it and try again.")
+        }
+        throw last ?: CameraException(unavailableMessage())
+    }
 
-        throw lastError ?: CameraException(unavailableMessage())
+    /** Starts the video stream and takes a photo through it, or uses a video frame when the photo doesn't arrive. */
+    private suspend fun photograph(session: DeviceSession): ByteArray = coroutineScope {
+        val added = session.addCamera(StreamConfiguration(videoQuality = VideoQuality.MEDIUM, frameRate = 7))
+        val camera = added.getOrNull() ?: throw CameraException("Couldn't use the glasses' camera (${added.errorOrNull()?.description}). Tap Allow camera in Devices.")
+        val stream = camera.stream
+        var frame: ByteArray? = null
+        var size = 0 to 0
+        var problem: String? = null
+        val watching = listOf(
+            launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) {
+                stream.videoStream.collect { f ->
+                    if (f.isCompressed || f.width * f.height * 3 / 2 != f.buffer.remaining()) return@collect
+                    val copy = f.buffer.asReadOnlyBuffer()
+                    frame = ByteArray(copy.remaining()).also { copy.get(it) }
+                    size = f.width to f.height
+                }
+            },
+            launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) { stream.errorStream.collect { problem = it.description; note("stream: ${it.description}") } },
+        )
+        try {
+            stream.start().onFailure { error, _ -> throw CameraException("The glasses' camera didn't start (${error.description}).") }
+            withTimeoutOrNull(STREAM_START_TIMEOUT_MS) { stream.state.first { it == StreamState.STREAMING || it == StreamState.CLOSED } }
+            if (stream.state.value != StreamState.STREAMING) {
+                throw CameraException("The glasses' camera didn't start in time${problem?.let { " ($it)" } ?: ""}.")
+            }
+            note("camera is on")
+            var refused: String? = null
+            val photo = withTimeoutOrNull(CAPTURE_TIMEOUT_MS) {
+                val result = stream.capturePhoto()
+                result.onFailure { error, _ -> refused = error.description }
+                result.getOrNull()
+            }
+            when (photo) {
+                is PhotoData.HEIC -> {
+                    note("photo arrived")
+                    val data = photo.data.asReadOnlyBuffer().apply { rewind() }
+                    ByteArray(data.remaining()).also { data.get(it) }
+                }
+                is PhotoData.Bitmap -> {
+                    note("photo arrived")
+                    ByteArrayOutputStream().also { photo.bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
+                }
+                else -> {
+                    note("no photo (${refused ?: "it took too long"}), using the video instead")
+                    withTimeoutOrNull(3_000) { while (frame == null) delay(50) }
+                    frame?.let { fromFrame(it, size.first, size.second) }
+                        ?: throw CameraException("The photo didn't arrive from the glasses (${refused ?: "it took too long"}).")
+                }
+            }
+        } finally {
+            watching.forEach { it.cancel() }
+            runCatching { camera.stop() }
+        }
+    }
+
+    /** A video frame (I420: brightness, then the two colour planes) as a JPEG. */
+    internal fun fromFrame(yuv: ByteArray, width: Int, height: Int): ByteArray =
+        ByteArrayOutputStream().also {
+            YuvImage(toNv21(yuv, width, height), ImageFormat.NV21, width, height, null).compressToJpeg(Rect(0, 0, width, height), 90, it)
+        }.toByteArray()
+
+    internal fun toNv21(i420: ByteArray, width: Int, height: Int): ByteArray {
+        val pixels = width * height
+        val quarter = pixels / 4
+        val out = i420.copyOf()
+        for (i in 0 until quarter) {
+            out[pixels + i * 2] = i420[pixels + quarter + i]
+            out[pixels + i * 2 + 1] = i420[pixels + i]
+        }
+        return out
     }
 
     /** Waits until a paired glasses device reports a connected link. */
@@ -308,25 +344,25 @@ object GlassesCamera {
         while (SystemClock.elapsedRealtime() < deadline) {
             val deviceId = pickDevice()
             if (deviceId == null) {
-                if (last != null) Diag.log("camera: no glasses paired; waiting")
+                if (last != null) note("no glasses paired; waiting")
                 last = null
                 delay(500L)
                 continue
             }
             val meta = Wearables.devicesMetadata[deviceId]?.value
             if (meta?.hingeState == HingeState.CLOSED) {
-                if (last != LinkState.DISCONNECTED) Diag.log("camera: glasses hinges closed; waiting for them to open")
+                if (last != LinkState.DISCONNECTED) note("glasses hinges closed; waiting for them to open")
                 last = LinkState.DISCONNECTED
                 delay(500L)
                 continue
             }
             val link = meta?.linkState
             if (link == LinkState.CONNECTED) {
-                if (last != LinkState.CONNECTED) Diag.log("camera: glasses link CONNECTED")
+                if (last != LinkState.CONNECTED) note("glasses link CONNECTED")
                 return deviceId
             }
             if (link != last) {
-                Diag.log("camera: glasses link ${link ?: "unknown"}; waiting for CONNECTED")
+                note("glasses link ${link ?: "unknown"}; waiting for CONNECTED")
                 last = link
             }
             delay(500L)
@@ -377,23 +413,6 @@ object GlassesCamera {
         }
     }
 
-    private suspend fun closeCamera(open: OpenCamera) {
-        try { open.photo.stop() } catch (_: Exception) {}
-        try { open.camera.stop() } catch (_: Exception) {}
-        stopSession(open.session)
-    }
-
-    /** One photo from an already-open photo capability. */
-    private suspend fun capture(photo: Photo): ByteArray = coroutineScope {
-        val captured = async { photo.photoStream.first() }
-        val failed = async { photo.errors.first() }
-        photo.capturePhoto(PhotoResolution.MEDIUM, PhotoQuality.HIGH)
-        select {
-            captured.onAwait { failed.cancel(); it.imageData }
-            failed.onAwait { captured.cancel(); throw CameraException("Photo failed: $it") }
-        }
-    }
-
     /** The most useful explanation for the current device state. */
     private fun unavailableMessage(): String {
         val meta = pickDevice()?.let { Wearables.devicesMetadata[it]?.value }
@@ -424,7 +443,7 @@ object GlassesCamera {
         val orientation = exifOrientation(image)
         if (orientation != lastExifOrientation) {
             lastExifOrientation = orientation
-            Diag.log("camera: photo ${bounds.outWidth}x${bounds.outHeight}, EXIF orientation $orientation")
+            note("photo ${bounds.outWidth}x${bounds.outHeight}, EXIF orientation $orientation")
         }
         val bitmap = rotateForExif(decoded, orientation)
         if (bitmap !== decoded) decoded.recycle()

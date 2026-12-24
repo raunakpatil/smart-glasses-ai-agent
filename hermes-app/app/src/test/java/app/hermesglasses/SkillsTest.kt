@@ -10,7 +10,8 @@ class SkillsTest {
     private fun all(want: Skill?, vararg said: String) = said.forEach { assertEquals(it, want, Skills.parse(it)) }
 
     @Test fun looks() = all(Skill.Look, "What am I looking at?", "Hey, what is this?", "Can you read this for me", "What's the best move here?",
-        "Idu yenu?", "yenu idu guru", "idanna odi", "swalpa nodi idu yenu anta", "ಇದು ಏನು?", "What kind of plant is this", "What does that sign say? Can you see it")
+        "Idu yenu?", "yenu idu guru", "idanna odi", "swalpa nodi idu yenu anta", "ಇದು ಏನು?", "What kind of plant is this", "What does that sign say? Can you see it",
+        "Can you take photos?", "take photo", "Click a picture of this", "ondu photo tegi", "Take a quick photo and tell me", "use the camera", "describe what's in front of me", "ಒಂದು ಫೋಟೋ ತೆಗಿ")
 
     @Test fun ordinaryQuestionsGoToHermes() = all(null, "What's the weather in Bengaluru?", "Who won the match yesterday", "How do you say goodbye in Kannada",
         "What is the capital of Karnataka", "Tell me a joke", "How long is left on my timer", "What's on TV tonight", "Let's play a game", "Can you play chess with me",
@@ -53,6 +54,11 @@ class SkillsTest {
         val g = WakeWord.grammar(WakePhrase.Kish)
         assertTrue(g.contains("\"hey kish\"") && g.contains("\"hey kids\"") && g.contains("\"[unk]\""))
         assertFalse(WakeWord.isWake(heard("hey" to 1.0, "kids" to 1.0), "kish"))
+    }
+
+    @Test fun videoFramesKeepTheirColours() {
+        val i420 = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, /* U */ 20, 21, /* V */ 30, 31)
+        org.junit.Assert.assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 30, 20, 31, 21), GlassesCamera.toNv21(i420, 4, 2))
     }
 
     @Test fun codingMode() = all(Skill.SwitchMode(Mode.Coding), "coding mode")

@@ -21,6 +21,13 @@ for tab in Modes Memory Devices Keys; do adb shell am force-stop $pkg; open --es
 adb shell input swipe 500 1700 500 100 200; adb shell am force-stop $pkg
 open --es preview http://10.0.2.2:9130 --ez wake true
 await Waiting 60; shot 6-waiting
+ffmpeg -v error -y -f lavfi -i "testsrc2=size=504x896:rate=24:duration=20" -c:v libx265 -x265-params log-level=error -tag:v hvc1 -pix_fmt yuv420p /tmp/feed.mp4
+ffmpeg -v error -y -f lavfi -i "smptebars=size=1080x1440" -frames:v 1 /tmp/photo.png
+for f in feed.mp4 photo.png; do adb push /tmp/$f /data/local/tmp/ >/dev/null; adb shell "run-as $pkg cp /data/local/tmp/$f files/"; done
+mock() { adb shell am start -n $pkg/.MockGlassesActivity $2 >/dev/null; for _ in $(seq 60); do n=$(adb logcat -d -s HermesGlasses:I | grep -c "mock photo"); [ "$n" -ge "$3" ] && break; sleep 1; done
+  adb exec-out run-as $pkg cat files/taken.jpg > "$out/$1.jpg"
+  adb logcat -d -s HermesGlasses:I | grep "mock photo" | tail -1 | grep -q "photo ok" && say "PASS $1" || { say "FAIL $1"; ok=1; }; }
+mock photo-from-simulated-glasses "" 1
 adb shell input keyevent KEYCODE_HOME; adb shell input keyevent KEYCODE_SLEEP; sleep 5
 [ "$(phase)" = "phase: Waiting" ] && say "PASS still listening with the screen off" || { say "FAIL stopped listening with the screen off"; ok=1; }
 adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; sleep 1
@@ -39,6 +46,6 @@ wait $voice || ok=1
 await Waiting 40
 adb shell dumpsys notification --noredact | grep -q "timer has finished" && say "PASS timer rang" || { say "FAIL timer didn't ring"; ok=1; }
 if adb logcat -d | grep -E "FATAL EXCEPTION|Fatal signal" -A25 | grep -B2 -A25 -i "hermesglasses" > "$out/crash.txt"; then say "FAIL the app crashed"; ok=1; else say "PASS no crashes"; fi
-adb logcat -d -s HermesGlasses:I | tail -120 > "$out/app.log"
+adb logcat -d -s HermesGlasses:I | tail -200 > "$out/app.log"
 [ $ok = 0 ] && say "ALL PASSED" || say "SOMETHING FAILED"
 exit 0

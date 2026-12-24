@@ -12,8 +12,8 @@ android {
         applicationId = "app.hermesglasses"
         minSdk = 34 // Meta's glasses SDK needs Android 14
         targetSdk = 35
-        versionCode = 110
-        versionName = "1.1.0"
+        versionCode = 111
+        versionName = "1.1.1"
         manifestPlaceholders["mwdat_application_id"] = "0"
         manifestPlaceholders["mwdat_client_token"] = "0"
         // Phones are arm64. The emulator checks build with -Pabi=x86_64.
@@ -59,8 +59,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.github.webrtc-sdk:android:125.6422.07")
     // The glasses' camera
-    implementation("com.meta.wearable:mwdat-core:1.0.1")
-    implementation("com.meta.wearable:mwdat-camera:1.0.1")
+    implementation("com.meta.wearable:mwdat-core:1.2.0")
+    implementation("com.meta.wearable:mwdat-camera:1.2.0")
+    debugImplementation("com.meta.wearable:mwdat-mockdevice:1.2.0") // simulated glasses for the emulator tests
     // The wake phrase, offline
     implementation("com.alphacephei:vosk-android:0.3.75@aar")
     implementation("net.java.dev.jna:jna:5.13.0@aar")

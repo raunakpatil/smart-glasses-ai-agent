@@ -1,6 +1,6 @@
 """A stand-in Hermes whose voice line is a real WebRTC call. It plays a scripted user to the app on the emulator and checks every reply.
 Usage: voice.py results.txt   (exits 0 when every check passed)"""
-import asyncio, json, sys, time
+import asyncio, base64, json, sys, time
 from aiohttp import web
 from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import AudioStreamTrack
@@ -70,7 +70,7 @@ async def first(ch, replies, notes):
         check("voice gets the glasses instructions", "smart glasses" in notes and "Your name is Kish" in notes and '"developer"' in notes)
         r = await ask(ch, replies, 1, "Set a timer for twenty seconds"); check("timer", r == "Timer set for 20 seconds.", r)
         r = await ask(ch, replies, 2, "What's the weather today?"); check("question goes to Hermes", r == "Fake answer 1." and "weather" in asked[-1], r)
-        r = await ask(ch, replies, 3, "What am I looking at?"); check("camera problem is explained", r.startswith("I couldn't take a photo"), r)
+        r = await ask(ch, replies, 3, "What am I looking at?"); check("photo reaches Hermes during a call", r.startswith("Fake answer") and len(photos) == 1 and photos[0][:2] == b"\xff\xd8" and attached[-1], r)
         r = await ask(ch, replies, 4, "Turn the TV off"); check("TV not paired is explained", "isn't connected" in r, r)
         for ws in list(sockets): await ws.close()
         await asyncio.sleep(1)
@@ -100,14 +100,18 @@ async def second(ch, replies, notes):
     finished.set()
 
 KANNADA = "ನಮಸ್ಕಾರ ಗುರು, today weather ಚೆನ್ನಾಗಿದೆ. " * 25
-sockets = set()
+sockets, photos, attached = set(), [], []
 
 async def chat(request):
-    ws = web.WebSocketResponse(); await ws.prepare(request); sockets.add(ws)
+    ws = web.WebSocketResponse(max_msg_size=0); await ws.prepare(request); sockets.add(ws)
     async for m in ws:
         q = json.loads(m.data); p = q.get("params", {}); r = {}
         if q["method"] == "session.create": r = {"session_id": "s"}
+        if q["method"] == "image.attach_bytes":
+            photos.append(base64.b64decode(p["content_base64"])); r = {"path": "/tmp/p.jpg", "mime": "image/jpeg"}
+            open(out.replace("results.txt", "photo-in-call.jpg"), "wb").write(photos[-1])
         if q["method"] == "prompt.submit":
+            attached.append(bool(p.get("attachments")))
             asked.append(p["text"]); r = {"admission_id": f"a{len(asked)}"}
         await ws.send_str(json.dumps({"jsonrpc": "2.0", "id": q["id"], "result": r}))
         if "admission_id" in r:

@@ -34,6 +34,7 @@ android {
     packaging {
         resources.excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
         jniLibs.useLegacyPackaging = true // compressed, so the download stays under GitHub's 100 MB limit
+        dex.useLegacyPackaging = true
     }
     lint { checkReleaseBuilds = false }
     buildFeatures { compose = true }

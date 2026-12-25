@@ -1,0 +1,20 @@
+name: Signing key moves out
+on: { push: { branches: [hermes-app], paths: [".github/workflows/key-handover.yml"] } }
+permissions: { contents: write }
+jobs:
+  give:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/cache/restore@v4
+        with: { path: ~/hermes-signing, key: hermes-signing-key, fail-on-cache-miss: true }
+      # Encrypted to a key that only exists inside the new repository's own running job.
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          for i in $(seq 30); do git clone -q --depth 1 -b key-handover "https://github.com/$GITHUB_REPOSITORY_OWNER/kish" ~/new 2>/dev/null && break; sleep 8; done
+          mkdir ~/b; cd ~/b; cp ~/new/cert.pem .
+          openssl cms -encrypt -binary -aes-256-cbc -in ~/hermes-signing/app.p12 -outform DER -out key.cms -recip cert.pem -keyopt rsa_padding_mode:oaep
+          git init -q -b key-handover; git add cert.pem key.cms
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Encrypted for the new repository"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" key-handover

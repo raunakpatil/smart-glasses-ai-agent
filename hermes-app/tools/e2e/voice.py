@@ -40,7 +40,7 @@ async def session(request):
     def on_channel(ch):
         replies = asyncio.Queue()
         ch.on("message", lambda m: replies.put_nowait(json.loads(m)))
-        asyncio.ensure_future(((wrist if n == 1 else held) if watch else first if n == 1 else second if n == 2 else third)(ch, replies, notes))
+        asyncio.ensure_future(((wrist if n == 1 else held if n == 2 else noise) if watch else first if n == 1 else second if n == 2 else third)(ch, replies, notes))
 
     await pc.setRemoteDescription(RTCSessionDescription(body["sdp"], "offer"))
     await pc.setLocalDescription(await pc.createAnswer())
@@ -152,7 +152,7 @@ def replied(replies):
     return said, to
 
 async def held(ch, replies, notes):
-    """The microphone button is held on the watch: listen, stay silent, answer after letting go. Then a sound without words."""
+    """The microphone button is held on the watch: listen, stay silent, answer after letting go."""
     try:
         check("button mode is explained to the voice", "BUTTON MODE" in notes)
         loud.clear()
@@ -174,13 +174,23 @@ async def held(ch, replies, notes):
         await asyncio.sleep(1.5); loud.clear(); await asyncio.sleep(2)
         check("the line hears nothing between questions", len(loud) == 0, f"{len(loud)} loud frames")
         open(out, "a").write("HELD\n")
+    except Exception as e:
+        check("held call", False, repr(e))
+
+sounded = False
+async def noise(ch, replies, notes):
+    """A sound without words, after two shakes. Later calls hear nothing."""
+    global sounded
+    if sounded: return
+    sounded = True
+    try:
         for _ in range(600):
             await asyncio.sleep(0.1)
             said, to = replied(replies)
             if said: break
         check("names a sound without words", said.startswith("Fake answer") and "No words were heard" in asked[-1] and ("iren" in asked[-1] or "Sine wave" in asked[-1]), asked[-1][-420:-150])
     except Exception as e:
-        check("held call", False, repr(e))
+        check("sound call", False, repr(e))
 
 KANNADA = "ನಮಸ್ಕಾರ ಗುರು, today weather ಚೆನ್ನಾಗಿದೆ. " * 25
 sockets, photos, attached, watched = set(), [], [], 0

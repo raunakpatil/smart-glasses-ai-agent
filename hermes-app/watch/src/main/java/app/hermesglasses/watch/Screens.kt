@@ -198,10 +198,17 @@ private fun MicButton(watch: MainActivity, listening: Boolean, enabled: Boolean)
     Box(Modifier.size(88.dp).semantics { contentDescription = "Talk"; role = Role.Button }.pointerInput(enabled) {
         if (!enabled) return@pointerInput
         awaitEachGesture {
-            awaitFirstDown().consume()
-            var up = false
-            withTimeoutOrNull(320) { up = awaitUp() }
-            if (up) { watch.press(if (done) Act.Listen else Act.Talk); return@awaitEachGesture }
+            val down = awaitFirstDown()
+            var lifted: Boolean? = null // false: the finger is scrolling the page, which isn't a press
+            withTimeoutOrNull(320) {
+                while (lifted == null) {
+                    val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                    if (c == null || c.isConsumed || (c.position - down.position).getDistance() > viewConfiguration.touchSlop) lifted = false
+                    else if (!c.pressed) { c.consume(); lifted = true }
+                }
+            }
+            if (lifted == false) return@awaitEachGesture
+            if (lifted == true) { watch.press(if (done) Act.Listen else Act.Talk); return@awaitEachGesture }
             watch.hold(true)
             try { awaitUp() } finally { watch.hold(false) }
         }

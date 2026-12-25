@@ -38,7 +38,7 @@ $P shell input keyevent KEYCODE_HOME; $P shell am start -W -n $pkg/.MainActivity
 espeak-ng -v en-gb -s 150 -w /tmp/a.wav "What time does the shop close today, and is it open tomorrow as well"; ffmpeg -v error -y -i /tmp/a.wav -ar 16000 -ac 1 -f s16le /tmp/words.raw
 ffmpeg -v error -y -f lavfi -i "aevalsrc=0.5*sin(2*PI*(900*t-400*cos(2*PI*0.4*t)/(2*PI*0.4))):s=16000:d=6" -ac 1 -f s16le /tmp/siren.raw
 for f in words.raw siren.raw; do $P push /tmp/$f /data/local/tmp/ >/dev/null; $P shell "run-as $pkg cp /data/local/tmp/$f files/"; done
-sound() { $P shell input keyevent KEYCODE_WAKEUP; $P shell wm dismiss-keyguard; $P shell am start -n $pkg/.TestWatchActivity --es hear $1 >/dev/null; sleep 2; $P shell input keyevent KEYCODE_HOME; $P shell input keyevent KEYCODE_SLEEP; sleep 1; }
+sound() { $P shell input keyevent KEYCODE_WAKEUP; $P shell wm dismiss-keyguard; $P shell am start -n $pkg/.TestWatchActivity --es hear $1 >/dev/null; sleep 1; $P shell input keyevent KEYCODE_HOME; $P shell input keyevent KEYCODE_SLEEP; }
 $P shell input keyevent KEYCODE_HOME; $P shell input keyevent KEYCODE_SLEEP; sleep 5
 $P shell dumpsys power | grep -q "PARTIAL_WAKE_LOCK.*hermesglasses" && fail "keeps the phone awake while ready" || pass "the phone sleeps while ready"
 
@@ -57,6 +57,7 @@ $W shell am start -W -n $pkg/$pkg.watch.MainActivity >/dev/null; sleep 4
 waitlog "watch button: Hello" 15 && pass "the watch says hello" || fail "no hello from the watch"
 sees "Hold to listen, tap to talk" "front page is ready"; shot 1-home
 $W shell input swipe 227 350 227 80 300; sleep 1; shot 1b-lower; top
+$W shell input swipe 227 230 227 60 200; sleep 1; top; waitlog "watch button: Talk" 2 && fail "scrolling over the microphone starts a call" || pass "scrolling over the microphone isn't a press"
 tap Talk
 waitlog "phase: Talking" 60 && pass "talk button starts a call with the phone's screen off" || fail "talk button"
 shot 2-call
@@ -69,12 +70,12 @@ tap Send; sleep 3; shot 6-sent
 $P shell content query --uri content://sms/sent --projection address:body | grep -q "5551234.*rent will be two days late" && pass "Send on the watch sends the text" || fail "text not sent"
 sees "Open on phone" "a booking can be opened from the wrist" 40; shot 7-booking
 tap "Stop talking"; for _ in $(seq 30); do grep -q "Stop on the watch ends" "$out/results.txt" && break; sleep 1; done
-sleep 4; waitlog "phase: Ready" 5; $W shell input keyevent KEYCODE_BACK; sleep 1; top
+for _ in $(seq 40); do [ "$(logs | grep -o "phase: [A-Za-z]*" | tail -1)" = "phase: Ready" ] && break; sleep 1; done; $W shell input keyevent KEYCODE_BACK; sleep 1; top
 sound words.raw
 xy=$(at Talk); $W shell input swipe $xy $xy 9000 & sleep 4; shot 15-holding; wait %% 2>/dev/null || sleep 6
 for _ in $(seq 40); do grep -q "^HELD" "$out/results.txt" && break; sleep 1; done; shot 16-held-answer
 sees "What time does the shop close" "the answer after holding is on the wrist" 10
-$W shell input keyevent KEYCODE_BACK; sleep 1; sound siren.raw
+$W shell input keyevent KEYCODE_BACK; for _ in $(seq 40); do [ "$(logs | grep -o "phase: [A-Za-z]*" | tail -1)" = "phase: Ready" ] && break; sleep 1; done; sound siren.raw
 python3 - <<'P' && waitlog "watch button: Listen" 8 && pass "two shakes start listening" || fail "shaking does nothing"
 import os, socket, time
 s = socket.create_connection(("127.0.0.1", 5560)); time.sleep(0.5); s.recv(9999)

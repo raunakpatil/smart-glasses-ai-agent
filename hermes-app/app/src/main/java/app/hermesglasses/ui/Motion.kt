@@ -108,12 +108,15 @@ class Ticks {
 
 val LocalTicks = compositionLocalOf { Ticks() }
 
+/** Whether decoration moves right now. Things that change by themselves (the memory on show, the lit errand) wait while it doesn't. */
+val LocalMoving = compositionLocalOf { true }
+
 /** Runs the clock while [moving]; when it stops, everything stays where it is. */
 @Composable
 fun Moving(moving: Boolean, content: @Composable () -> Unit) {
     val ticks = remember { Ticks() }
     LaunchedEffect(moving) { if (moving) ticks.run() }
-    CompositionLocalProvider(LocalTicks provides ticks, content = content)
+    CompositionLocalProvider(LocalTicks provides ticks, LocalMoving provides moving, content = content)
 }
 
 /**

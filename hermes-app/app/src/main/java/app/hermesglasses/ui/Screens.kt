@@ -118,8 +118,8 @@ fun KishUi(app: GlassesApp, screen: MainActivity, act: Actions) = KishTheme {
     val calm by app.energy.calm.collectAsState()
     val phase by Status.phase.collectAsState()
     var untouched by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { snapshotFlow { screen.touches }.collectLatest { untouched = false; delay(60_000); untouched = true } }
-    // Stands still when the phone is warm or saving battery, and after a minute without a touch unless you're talking.
+    LaunchedEffect(Unit) { snapshotFlow { screen.touches }.collectLatest { untouched = false; delay(20_000); untouched = true } }
+    // Stands still when the phone is warm or saving battery, and after 20 seconds without a touch unless you're talking.
     Moving(!calm && (!untouched || phase.inCall)) {
     val signedIn = remember(screen.version, screen.signInBusy) { app.hermes.signedIn }
     val ready by app.settings.ready.collectAsState()
@@ -626,8 +626,8 @@ fun ChatLine(line: Line, newest: Boolean) {
 /** Kish's little avatar: a glowing magenta-violet orb; the newest reply's orb slowly turns. */
 @Composable
 fun KishOrb(live: Boolean, size: androidx.compose.ui.unit.Dp = 22.dp) {
-    val turn = if (live) rememberLoop(6_000, 360f).value else 0f
-    Box(Modifier.size(size).graphicsLayer { rotationZ = turn }.clip(CircleShape).background(
+    val turn = rememberLoop(6_000, 360f, slow = true)
+    Box(Modifier.size(size).graphicsLayer { rotationZ = if (live) turn.value else 0f }.clip(CircleShape).background(
         Brush.sweepGradient(listOf(Glows.Magenta.core, Glows.Violet.core, Glows.Ice.core, Glows.Magenta.core)),
     ), contentAlignment = Alignment.Center) {
         Box(Modifier.size(size * 0.45f).clip(CircleShape).background(Color.White.copy(alpha = 0.85f)))
@@ -1053,9 +1053,10 @@ fun KishKnows(app: GlassesApp, onOpen: () -> Unit) {
     val facts = remember(saved) { saved?.map { toSecondPerson(it.text) } }
     val list = facts.orEmpty()
     var i by remember { mutableStateOf(0) }
-    LaunchedEffect(list) {
-        i = 0
-        while (list.size > 1) {
+    val moving = LocalMoving.current
+    LaunchedEffect(list) { i = 0 }
+    LaunchedEffect(list, moving) {
+        while (moving && list.size > 1) {
             kotlinx.coroutines.delay(5200) // long enough to type it out and read it
             i = (i + 1) % list.size
         }
@@ -1452,7 +1453,7 @@ private fun VoiceButton(label: String, icon: @Composable () -> Unit, light: Bool
     val ink = Look.ink
     val source = remember { MutableInteractionSource() }
     val haptics = rememberHaptics()
-    val breathe by rememberInfiniteTransition(label = "voiceBtn").animateFloat(0f, 1f, infiniteRepeatable(tween(2000)), label = "b")
+    val breathe by rememberLoop(2_000)
     Box(Modifier.height(84.dp), contentAlignment = Alignment.Center) {
         Surface(
             onClick = { haptics.click(); onClick() }, enabled = enabled, shape = PillShape,
@@ -1520,7 +1521,8 @@ private val ERRANDS = listOf(
 @Composable
 private fun ErrandCards() {
     var lit by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) { while (true) { delay(2_600); lit = (lit + 1) % ERRANDS.size } }
+    val moving = LocalMoving.current
+    LaunchedEffect(moving) { while (moving) { delay(2_600); lit = (lit + 1) % ERRANDS.size } }
     ERRANDS.withIndex().chunked(2).forEach { pair ->
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             pair.forEach { (i, e) ->

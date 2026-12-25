@@ -360,11 +360,10 @@ fun StatusPill(text: String, ok: Boolean, warn: Boolean = false) {
     val s = Look.status
     val ink = Look.ink
     val dot by animateColorAsState(when { ok -> s.success; warn -> s.warning; else -> ink.onCard3 }, tween(400), label = "dot")
-    val blink = if (warn) rememberInfiniteTransition(label = "blink")
-        .animateFloat(1f, 0.25f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "b").value else 1f
+    val blink = rememberLoop(1_400, (2 * PI).toFloat(), slow = true)
     Surface(shape = PillShape, color = Color.Black.copy(alpha = 0.35f), border = BorderStroke(1.dp, ink.line), modifier = Modifier.animateContentSize(tween(250))) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.size(6.dp).graphicsLayer { alpha = blink }.clip(CircleShape).background(dot))
+            Box(Modifier.size(6.dp).graphicsLayer { alpha = if (warn) 0.625f + 0.375f * cos(blink.value) else 1f }.clip(CircleShape).background(dot))
             AnimatedContent(text.uppercase(), transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) }, label = "pill") {
                 Text(it, style = MaterialTheme.typography.labelSmall, color = ink.onCard)
             }

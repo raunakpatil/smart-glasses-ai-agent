@@ -22,7 +22,7 @@ for v in before now; do
   adb install -r "$apk" >/dev/null || continue
   for p in RECORD_AUDIO BLUETOOTH_CONNECT BLUETOOTH_SCAN POST_NOTIFICATIONS; do adb shell pm grant $pkg android.permission.$p; done
   open --es preview http://10.0.2.2:9130; sleep 12; measure $v "app open"
-  [ $v = now ] && { sleep 15; measure $v "app open, untouched for a minute"; }
+  [ $v = now ] && { measure $v "app open, untouched"; }
   adb shell am force-stop $pkg
   open --es preview http://10.0.2.2:9130 --ez wake true --es ear Phone; sleep 12
   adb shell input keyevent KEYCODE_HOME; adb shell input keyevent KEYCODE_SLEEP; sleep 5; measure $v "waiting in a quiet room, screen off"

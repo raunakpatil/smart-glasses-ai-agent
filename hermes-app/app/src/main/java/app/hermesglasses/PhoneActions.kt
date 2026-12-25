@@ -35,7 +35,7 @@ class PhoneActions(private val context: Context) {
 }
 
 /** Turns a spoken TV command into the remote's keys. */
-class TvActions(private val remote: TvRemote) {
+class TvActions(private val remote: TvRemote, private val settings: Settings) {
     suspend fun run(a: Skill.Tv): String {
         val host = remote.pairedHost ?: return "Your TV isn't connected yet. You can pair it in Devices."
         fun keys(code: Int, n: Int = 1) = List(n) { TvRemote.Op.Key(code) }
@@ -48,8 +48,13 @@ class TvActions(private val remote: TvRemote) {
             TvAction.PlayPause -> keys(85) to "Done."
             TvAction.Home -> keys(3) to "Done."
             TvAction.Back -> keys(4) to "Done."
-            TvAction.Play -> listOf(TvRemote.Op.Link("https://www.youtube.com/results?search_query=" + Uri.encode(a.what))) to
-                "I've searched YouTube for ${a.what} on the TV."
+            TvAction.Play -> listOf(TvRemote.Op.Link(Jobs.video(a.what))) to "Playing ${a.what} on the TV."
+            TvAction.OpenApp -> listOf(TvRemote.Op.Link("market://launch?id=" + Skills.TV_APPS.getValue(a.what))) to "Opening ${a.what} on the TV."
+            TvAction.Hdmi -> keys(HDMI_1 + a.times - 1) to "Switched to HDMI ${a.times}."
+            TvAction.Console -> settings.consolePort.value.let { port ->
+                if (port == 0) return "Tell me which HDMI port your console uses, in Devices under TV."
+                keys(224) + keys(HDMI_1 + port - 1) to "Switching to your console."
+            }
         }
         return try {
             remote.run(host, ops)
@@ -59,4 +64,6 @@ class TvActions(private val remote: TvRemote) {
             "I couldn't reach the TV. Check it's on and on the same Wi-Fi."
         }
     }
+
+    private companion object { const val HDMI_1 = 243 }
 }

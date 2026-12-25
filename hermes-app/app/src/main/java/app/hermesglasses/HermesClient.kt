@@ -36,6 +36,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 data class MemoryFact(val id: String, val text: String)
+data class ModelGroup(val provider: String, val name: String, val models: List<String>)
 data class AiModels(val voice: String, val voiceReady: Boolean, val thinking: String, val provider: String?)
 
 class HermesError(message: String, val status: Int = 0) : Exception(message)
@@ -186,6 +187,16 @@ class HermesClient(private val store: Store, private val log: (String) -> Unit) 
         try { chat.ask("Save this to your memory about me, using your memory tool: $text", "") } finally { chat.close() }
     }
 
+    /** The accounts this Hermes is signed in to, each with the models it offers. */
+    suspend fun choices(): List<ModelGroup> {
+        val rows = authed("/api/model/options?explicit_only=true", null, "GET").optJSONArray("providers") ?: return emptyList()
+        return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.mapNotNull { row ->
+            val list = row.optJSONArray("models") ?: return@mapNotNull null
+            val ids = (0 until list.length()).mapNotNull { i -> (list.get(i) as? String) ?: list.optJSONObject(i)?.let { it.optString("id").ifEmpty { it.optString("name") } } }
+            ModelGroup(row.optString("slug"), row.optString("name").ifEmpty { row.optString("slug") }, ids.filter { it.isNotEmpty() }).takeIf { it.models.isNotEmpty() }
+        }
+    }
+
     suspend fun models(): AiModels {
         val voice = authed("/api/audio/voice-live/status", null, "GET")
         val live = voice.optJSONObject("engines")?.optJSONObject("gpt-live")
@@ -223,9 +234,10 @@ class HermesClient(private val store: Store, private val log: (String) -> Unit) 
         authed("/api/audio/voice-live/release", JSONObject().put("engine", "gpt-live").put("release_id", id))
     }
 
-    suspend fun openChat(): HermesChat {
+    /** [model]: "provider|model" for this chat only, or empty for Hermes's own choice. */
+    suspend fun openChat(model: String = ""): HermesChat {
         val ticket = authed("/api/auth/ws-ticket", JSONObject()).getString("ticket")
-        return HermesChat(http, "$address/api/ws".toHttpUrl().newBuilder().addQueryParameter("ticket", ticket).build().toString()).also { it.start() }
+        return HermesChat(http, "$address/api/ws".toHttpUrl().newBuilder().addQueryParameter("ticket", ticket).build().toString()).also { it.start(model) }
     }
 
     private fun request(path: String) = Request.Builder().url(address + path).header("Accept", "application/json")
@@ -279,7 +291,7 @@ class HermesChat(private val http: OkHttpClient, private val url: String) {
     @Volatile var closed = false
         private set
 
-    suspend fun start() {
+    suspend fun start(model: String = "") {
         val ready = CompletableDeferred<Unit>()
         socket = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { ready.complete(Unit) }
@@ -299,7 +311,8 @@ class HermesChat(private val http: OkHttpClient, private val url: String) {
         // No title: Hermes reopens an old chat with the same title, which would grow longer with every call.
         val made = call("session.create", JSONObject().put("source", "gui").put("request_id", UUID.randomUUID().toString())
             .put("toolsets", JSONArray().put("web").put("memory"))
-            .put("client", JSONObject().put("name", "hermes-glasses").put("version", "1.0.0")))
+            .put("client", JSONObject().put("name", "hermes-glasses").put("version", "2.0.0"))
+            .apply { if ("|" in model) put("provider", model.substringBefore("|")).put("model", model.substringAfter("|")) })
         session = made.getString("session_id")
     }
 

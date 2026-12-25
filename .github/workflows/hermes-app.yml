@@ -3,7 +3,7 @@ name: Hermes Glasses app
 on:
   push:
     branches: [hermes-app, main]
-    paths: ["hermes-app/**", ".github/workflows/hermes-app.yml"]
+    paths: ["hermes-app/**", "pc-helper/**", ".github/workflows/hermes-app.yml"]
   workflow_dispatch:
 
 permissions:
@@ -57,6 +57,26 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: apks, path: /tmp/apks, if-no-files-found: error }
 
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env: { KISH_PC: 127.0.0.1, KISH_PC_CODE: TESTTESTTESTTEST }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17, cache: gradle }
+      - name: Run the helper on Windows PowerShell and test the app's side against it
+        shell: powershell
+        run: |
+          $p = Start-Process powershell -PassThru -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','pc-helper\kish-pc.ps1' -RedirectStandardOutput helper.log -RedirectStandardError helper.err
+          Start-Sleep -Seconds 12
+          cd hermes-app
+          .\gradlew.bat --no-daemon testDebugUnitTest --tests "app.hermesglasses.LaptopTest" -i 2>&1 | Select-String "PC:|LaptopTest|FAILED|BUILD|Error|error:"
+          $code = $LASTEXITCODE
+          cd ..; Get-Content helper.log, helper.err
+          Stop-Process -Id $p.Id -ErrorAction SilentlyContinue
+          if ($code -ne 0) { exit 1 }
+
   emulator:
     needs: build
     runs-on: ubuntu-latest
@@ -87,6 +107,7 @@ jobs:
         run: |
           cat out/results.txt out/crash.txt; echo ---- ; tail -40 out/voice.log; echo ----; cat out/app.log
           cp apks/Kish.apk out/
+          (cd pc-helper && zip -qr ../out/Kish-for-PC.zip .)
           cd out && git init -q -b builds && git add -A
           git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Build of ${GITHUB_SHA::7}"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" builds

@@ -36,9 +36,20 @@ sealed interface Skill {
     data class Play(val what: String) : Skill
     data class Navigate(val place: String) : Skill
     data class Tv(val action: TvAction, val what: String = "", val times: Int = 1) : Skill
+    data class Message(val words: String) : Skill
+    data class Call(val who: String) : Skill
+    data object Book : Skill
+    data object Song : Skill
+    data class Watch(val what: String) : Skill
+    data object StopWatching : Skill
+    data object RememberThis : Skill
+    data object Recall : Skill
+    data class Screen(val act: ScreenAct, val what: String, val where: Where) : Skill
 }
 
-enum class TvAction { VolumeUp, VolumeDown, Mute, On, Off, PlayPause, Home, Back, Play }
+enum class TvAction { VolumeUp, VolumeDown, Mute, On, Off, PlayPause, Home, Back, Play, OpenApp, Hdmi, Console }
+enum class ScreenAct { Play, Show, Pause, Louder, Quieter, Mute }
+enum class Where(val label: String) { Laptop("laptop"), Monitor("monitor"), Both("two screens"), Facing("screen") }
 
 object Skills {
     /** In translator mode ordinary requests are words to translate, so only a goodbye, a mode or an explicit "read this" count. */
@@ -57,7 +68,16 @@ object Skills {
         mode(t)?.let { return Skill.SwitchMode(it) }
         if (CANCEL_TIMER.containsMatchIn(t)) return Skill.CancelTimers
         timer(t)?.let { return Skill.Timer(it) }
+        if (STOP_WATCH.containsMatchIn(t)) return Skill.StopWatching
+        if (SONG.containsMatchIn(t)) return Skill.Song
+        if (RECALL.containsMatchIn(t)) return Skill.Recall
+        if (REMEMBER.containsMatchIn(t)) return Skill.RememberThis
+        if (WATCH.any { it.containsMatchIn(t) }) return Skill.Watch(said.trim())
+        screen(t)?.let { return it }
         tv(t)?.let { return it }
+        if (BOOK.containsMatchIn(t)) return Skill.Book
+        call(t)?.let { return it }
+        message(t, said)?.let { return it }
         NAVIGATE.find(t)?.let { return Skill.Navigate(it.groupValues[1].trim()) }
         play(t)?.let { return Skill.Play(it) }
         if (LOOK.any { it.containsMatchIn(t) }) return Skill.Look
@@ -106,9 +126,94 @@ object Skills {
         return seconds.takeIf { it in 1..86_400 }
     }
 
+    private const val ASKED = "^(?:(?:hey |hi |ok |okay )?$NAMES )?(?:please |can you |could you |will you )*"
+    private val SONG = Regex("\\b(?:what|which|name|yaav|yaava)(?:'s| is)? (?:this |that |the )?(?:song|music|track|tune|haadu|hadu)\\b(?! (?:should|to|do|did|was|were|are|can))|\\bshazam\\b")
+    private val RECALL = Regex("\\bwhere (?:did|have|do|had) (?:i|we) .{0,30}\\b(?:leave|left|put|park|parked|keep|kept|see|seen)\\b|\\bwhere(?:'s| is| are) my\\b|" +
+        "\\bhave you seen my\\b|\\bwhat did (?:i|you) see\\b|\\belli (?:itte|ittidini|ittidde|bitte|bittidini)\\b")
+    private val REMEMBER = Regex("\\bremember (?:this|what you see|what i see|where (?:i|my|the|this))\\b|\\bremember (?:that )?i(?:'m|'ve| am| have)? (?:just )?(?:put|putting|left|leaving|parked|parking|kept|keeping)\\b|" +
+        "\\bi(?:'m|'ve| am| have)? (?:just )?(?:parked|parking|leaving my|left my|putting my|put my) .{0,30}\\bhere\\b")
+    private val STOP_WATCH = Regex("\\b(?:stop|cancel) (?:watching|looking|the watch)\\b")
+    // Only things that can be seen arriving or changing; "tell me when the match starts" is a question for the web.
+    private val WATCH = listOf(
+        Regex("\\b(?:tell|alert|notify|warn|remind) me (?:when|if|once|as soon as) .{2,80}\\b(?:shows? up|comes?|arrives?|appears?|turns? (?:up|green|red)|is here|gets? here|opens up|lights up)\\b"),
+        Regex("\\blet me know (?:when|if|once) .{2,80}\\b(?:shows? up|comes?|arrives?|appears?|turns? (?:up|green|red)|is here|gets? here)\\b"),
+        Regex("\\b(?:watch|look out|keep an eye|keep watch|keep a lookout) (?:out )?(?:for|on) .+"),
+        Regex("\\b(?:tell|let) me (?:know )?when you see\\b"), Regex("\\bband(?:re|aaga|aga) heli\\b"),
+    )
+    private val BOOK = Regex(ASKED + "(?:help me )?(?:book|reserve) (?:me |us )?(?:in )?(?:a|an|the|my|some|two|three|four|tickets?|it|that|this|appointment)\\b(?! (?:called|by|about))")
+
+    private fun call(t: String): Skill? {
+        val who = Regex(ASKED + "(?:call|phone|ring|dial) (.{2,60})$").find(t)?.groupValues?.get(1)
+            ?: Regex("^(.{2,40}?) ?ge (?:call|phone) (?:maadi|madi|maadu|madu|haaki)$").find(t)?.groupValues?.get(1) ?: return null
+        val name = who.removeSuffix(" please").removeSuffix(" for me").removeSuffix(" now").trim()
+        return if (Regex("^(?:me|it|this|that|you|him|her|them|a|an|back|off)\\b").containsMatchIn(name)) null else Skill.Call(name)
+    }
+
+    private fun message(t: String, said: String): Skill? {
+        val asked = Regex(ASKED + "(?:text|message|sms|send (?:a |an )?(?:text|message|sms)|(?:tell|ask) (?!me\\b|us\\b|you\\b|a\\b|an\\b|some\\b|more\\b|about\\b|if\\b|what\\b|when\\b|why\\b|how\\b|which\\b|where\\b|who\\b|the (?:time|story|truth|difference|joke)\\b|hermes\\b|google\\b)) ?.{3,}").containsMatchIn(t)
+        val kannada = Regex("\\bge (?:message|text|sms) (?:maadi|madi|maadu|kalsi|kalisi|kalsu|haaki)\\b|\\bge heli\\b").containsMatchIn(t)
+        return if (asked || kannada) Skill.Message(said.trim()) else null
+    }
+
+    private val YES = Regex("^(?:(?:yes|yeah|yep|yup|sure|ok|okay|please|correct|right|perfect|good|great|fine|howdu|haudu|hoon|hu|sari|haan|ಹೌದು|ಸರಿ|send|send it|do it|go ahead|go for it|call|call them|call him|call her|kalsu|kalsi|kalisi|maadi|madi|it|now|that's|that|is|sounds)\\s*)+$")
+    private val NO = Regex("^(?:no|nope|nah|don't|do not|cancel|stop|wait|never mind|nevermind|forget it|beda|byada|illa|nahi|ಬೇಡ)\\b")
+
+    /** Only a plain yes counts: "yes but change the time" is an edit, not a go-ahead. */
+    fun yesNo(said: String): Boolean? {
+        val t = said.lowercase().replace(Regex("[^\\p{L}\\p{M}' ]"), " ").replace(Regex("\\s+"), " ").trim()
+        return when {
+            NO.containsMatchIn(t) && !isEdit(t) -> false
+            YES.matches(t) -> true
+            else -> null
+        }
+    }
+
+    fun isEdit(said: String) = Regex("\\b(?:make it|change|instead|say|add|remove|shorter|longer|nicer|polite|formal|but)\\b").containsMatchIn(said.lowercase())
+
+    private val PC = Regex("\\b(?:on|to|onto|in) (?:the |my |both )?(laptop|computer|pc|desktop|monitor|second screen|big screen|other screen|external screen|displays|screens|both displays|both screens)\\b|\\bon both(?: of)?(?: the| my)? (?:screens|displays)\\b")
+    private val FACING = Regex("\\bon (?:this|the|that|my|whichever|whatever) ?screen(?: (?:in front of me|i'm facing|i am facing|i'm looking at|here))?$|\\bon the screen i'm (?:facing|looking at)\\b")
+
+    private fun screen(t: String): Skill.Screen? {
+        val pc = PC.find(t)
+        val facing = FACING.find(t)
+        val found = pc ?: facing ?: Regex("\\b(?:laptop|computer|pc)\\b").find(t)?.takeIf { Regex("\\b(?:volume|pause|resume|mute|louder|quieter)\\b").containsMatchIn(t) } ?: return null
+        val where = when {
+            "both" in t || "displays" in found.value || "screens" in found.value -> Where.Both
+            pc != null && Regex("monitor|second|big|other|external").containsMatchIn(pc.value) -> Where.Monitor
+            pc == null && facing != null -> Where.Facing
+            else -> Where.Laptop
+        }
+        val control = when {
+            Regex("\\b(?:pause|resume)\\b").containsMatchIn(t) -> ScreenAct.Pause
+            Regex("\\b(?:unmute|mute)\\b").containsMatchIn(t) -> ScreenAct.Mute
+            Regex("\\b(?:volume|sound)\\b.*\\b(?:up|jaasti)\\b|\\blouder\\b").containsMatchIn(t) -> ScreenAct.Louder
+            Regex("\\b(?:volume|sound)\\b.*\\b(?:down|kammi)\\b|\\bquieter\\b").containsMatchIn(t) -> ScreenAct.Quieter
+            else -> null
+        }
+        if (control != null) return Skill.Screen(control, "", if (where == Where.Facing) Where.Laptop else where)
+        val rest = t.replace(found.value, " ").replace(Regex("\\s+"), " ").trim()
+        val m = Regex(ASKED + "(play|watch|show|open|put on|put|bring up|pull up|find)(?: me)?(?: up)? (.{2,100})$").find(rest) ?: return null
+        val what = m.groupValues[2].removeSuffix(" on youtube").trim()
+        val play = m.groupValues[1] in listOf("play", "watch") || Regex("\\b(?:video|trailer|song|songs|music)\\b").containsMatchIn(what)
+        return Skill.Screen(if (play && where != Where.Both) ScreenAct.Play else ScreenAct.Show, what, where)
+    }
+
+    private val PORT = Regex("\\bhdmi ?(1|2|3|4|one|two|to|three|four)\\b")
+    private val CONSOLE = Regex("\\b(?:turn on|switch on|switch to|start|open|go to|on maadi|on madi) ?(?:the |my )?(?:ps ?[45]|play ?station(?: [45])?|xbox|console)\\b|\\b(?:ps ?[45]|play ?station|xbox|console) (?:on|on maadi|on madi)$")
+
+    val TV_APPS = mapOf("netflix" to "com.netflix.ninja", "youtube" to "com.google.android.youtube.tv", "prime video" to "com.amazon.amazonvideo.livingroom",
+        "prime" to "com.amazon.amazonvideo.livingroom", "disney plus" to "com.disney.disneyplus", "disney" to "com.disney.disneyplus",
+        "spotify" to "com.spotify.tv.android", "kayo" to "au.com.kayosports.tv", "stan" to "au.com.stan.and", "hotstar" to "in.startv.hotstar",
+        "stremio" to "com.stremio.one", "plex" to "com.plexapp.android", "twitch" to "tv.twitch.android.app")
+
     private val ON_TV = Regex("\\b(?:on|in) (?:the |my )?(?:tv|television)\\b|\\b(?:tv|television)\\b")
 
     private fun tv(t: String): Skill.Tv? {
+        PORT.find(t)?.let { m ->
+            val n = when (m.groupValues[1]) { "1", "one" -> 1; "2", "two", "to" -> 2; "3", "three" -> 3; else -> 4 }
+            return Skill.Tv(TvAction.Hdmi, times = n)
+        }
+        if (CONSOLE.containsMatchIn(t)) return Skill.Tv(TvAction.Console)
         if (!ON_TV.containsMatchIn(t) || t.startsWith("what ") || t.startsWith("which ")) return null
         val rest = ON_TV.replace(t, " ").replace(Regex("\\b(?:the|my)\\b"), " ").replace(Regex("\\s+"), " ").trim()
         fun has(r: String) = Regex("\\b(?:$r)\\b").containsMatchIn(t)
@@ -122,6 +227,8 @@ object Skills {
             has("pause|resume") -> Skill.Tv(TvAction.PlayPause)
             has("home screen|go home|home") -> Skill.Tv(TvAction.Home)
             has("go back|back") -> Skill.Tv(TvAction.Back)
+            TV_APPS.keys.any { Regex("\\b(?:open|start|launch|go to|switch to) (?:the )?$it$").containsMatchIn(rest) } ->
+                Skill.Tv(TvAction.OpenApp, TV_APPS.keys.first { rest.endsWith(it) })
             else -> Regex("\\b(?:play|put on|show|open)\\b (.+)").find(rest)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { Skill.Tv(TvAction.Play, it.removeSuffix(" on youtube").removeSuffix(" youtube")) }
         }

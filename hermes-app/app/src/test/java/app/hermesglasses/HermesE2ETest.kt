@@ -87,6 +87,10 @@ class HermesE2ETest {
         assertEquals(listOf("Likes strong filter coffee"), hermes.memories().map { it.text })
         assertEquals("stub", hermes.models().thinking)
         assertEquals(false, hermes.models().voiceReady)
+        val group = hermes.choices().also { println("models: $it") }.first { "stub" in it.models }
+        val chat = hermes.openChat("${group.provider}|stub")
+        assertEquals("Stub answer from Hermes.", chat.ask("Hello", ""))
+        chat.close()
     }
 
     @Test fun signInCanBeCancelled() {

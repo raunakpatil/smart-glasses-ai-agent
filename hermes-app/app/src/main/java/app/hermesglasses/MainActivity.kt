@@ -36,7 +36,7 @@ class Actions(
     val talk: () -> Unit, val hangUp: () -> Unit, val wake: (Boolean) -> Unit,
     val signIn: (String) -> Unit, val cancelSignIn: () -> Unit, val signOut: () -> Unit,
     val connectGlasses: () -> Unit, val allowCamera: () -> Unit, val updateGlasses: () -> Unit,
-    val allowOpening: () -> Unit, val allowBackground: () -> Unit, val relisten: () -> Unit,
+    val allowPeople: () -> Unit, val allowOpening: () -> Unit, val allowBackground: () -> Unit, val relisten: () -> Unit,
 )
 
 class MainActivity : ComponentActivity() {
@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
         else notice = "Allow Nearby devices so the app can find your glasses."
         version++
     }
+    private val askPeople = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { version++ }
     private val askCamera = registerForActivityResult(Wearables.RequestPermissionContract()) { version++ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,6 +83,9 @@ class MainActivity : ComponentActivity() {
             connectGlasses = ::connectGlasses,
             allowCamera = { safely { askCamera.launch(Permission.CAMERA) } },
             updateGlasses = { safely { Wearables.openDATGlassesAppUpdate(this) } },
+            allowPeople = {
+                safely { askPeople.launch(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS)) }
+            },
             allowOpening = { safely { startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) } },
             allowBackground = { safely { startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } },
             relisten = { if (app.settings.wake.value && Status.phase.value in listOf(Phase.Preparing, Phase.Waiting)) CallService.listen(this) },

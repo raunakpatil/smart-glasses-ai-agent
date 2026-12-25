@@ -24,6 +24,7 @@ object Chime {
 
 /** The phone's own voice, for when Hermes's voice isn't there yet: with the screen off, a silent failure looks like being ignored. */
 class PhoneVoice(context: Context) {
+    private val audio = context.getSystemService(AudioManager::class.java)
     private var ready = false
     private var waiting: String? = null
     private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status ->
@@ -34,7 +35,10 @@ class PhoneVoice(context: Context) {
 
     fun say(text: String) {
         if (!ready) { waiting = text; return }
-        tts.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+        // On the call link while the app holds it; otherwise like a navigation prompt, which plays over music in the glasses.
+        val onCall = audio.mode == AudioManager.MODE_IN_COMMUNICATION
+        tts.setAudioAttributes(AudioAttributes.Builder()
+            .setUsage(if (onCall) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "phone")
     }

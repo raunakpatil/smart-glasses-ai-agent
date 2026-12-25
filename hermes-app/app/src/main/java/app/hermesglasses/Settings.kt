@@ -26,7 +26,7 @@ enum class Language(val label: String, val voice: String, val hermes: String) {
 enum class Ear(val label: String) { Glasses("Glasses"), Phone("Phone") }
 
 /** The user's choices. Nothing secret here: the sign-in is in [SecureStore]. */
-class Settings(context: Context) {
+class Settings(context: Context, private val secure: Store) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val _mode = MutableStateFlow(read("mode", Mode.Assistant))
     private val _wake = MutableStateFlow(prefs.getBoolean("wake", false))
@@ -53,6 +53,20 @@ class Settings(context: Context) {
     fun setLanguage(l: Language) { _language.value = l; prefs.edit().putString("language", l.name).apply() }
     fun setEar(e: Ear) { _ear.value = e; prefs.edit().putString("ear", e.name).apply() }
     fun setName(n: String) { _name.value = n.trim(); prefs.edit().putString("name", n.trim()).apply() }
+    private val _model = MutableStateFlow(prefs.getString("model", "").orEmpty())
+    /** "provider|model" for Kish's own questions, or empty for whatever Hermes uses. */
+    val model: StateFlow<String> = _model
+    private val _consolePort = MutableStateFlow(prefs.getInt("console", 0))
+    /** Which HDMI port the PlayStation or Xbox is on; 0 when not set. */
+    val consolePort: StateFlow<Int> = _consolePort
+    private val _pc = MutableStateFlow(prefs.getString("pc", "").orEmpty())
+    /** The paired PC's address; its pairing code is in [SecureStore]. */
+    val pc: StateFlow<String> = _pc
+
+    fun setModel(m: String) { _model.value = m; prefs.edit().putString("model", m).apply() }
+    fun setConsolePort(n: Int) { _consolePort.value = n; prefs.edit().putInt("console", n).apply() }
+    fun setPc(host: String, code: String) { secure["pc_code"] = code.ifEmpty { null }; _pc.value = host; prefs.edit().putString("pc", host).apply() }
+    fun laptop(): Laptop? = _pc.value.takeIf { it.isNotEmpty() }?.let { h -> secure["pc_code"]?.let { Laptop(h, it) } }
     fun setReady() { _ready.value = true; prefs.edit().putBoolean("ready", true).apply() }
 
     private inline fun <reified T : Enum<T>> read(name: String, otherwise: T): T =
@@ -60,8 +74,8 @@ class Settings(context: Context) {
 }
 
 enum class Phase {
-    Off, Preparing, Waiting, Connecting, Talking, Speaking, Thinking, Ending;
-    val inCall get() = this !in listOf(Off, Preparing, Waiting)
+    Off, Preparing, Waiting, Watching, Connecting, Talking, Speaking, Thinking, Ending;
+    val inCall get() = this !in listOf(Off, Preparing, Waiting, Watching)
 }
 
 /** Whether the user's Hermes answers. */

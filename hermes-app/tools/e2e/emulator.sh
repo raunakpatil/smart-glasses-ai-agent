@@ -13,7 +13,7 @@ adb install -r "$2" || exit 1
 adb logcat -c
 open; shot 1-sign-in
 adb shell am force-stop $pkg
-for p in RECORD_AUDIO BLUETOOTH_CONNECT BLUETOOTH_SCAN POST_NOTIFICATIONS; do adb shell pm grant $pkg android.permission.$p; done
+for p in READ_CONTACTS CALL_PHONE SEND_SMS RECORD_AUDIO BLUETOOTH_CONNECT BLUETOOTH_SCAN POST_NOTIFICATIONS; do adb shell pm grant $pkg android.permission.$p; done
 open --es preview http://10.0.2.2:9130; sleep 4; shot 2-home
 adb shell input swipe 500 1700 500 300 300; sleep 2; shot 2b-home-lower
 for tab in Modes Memory Devices Keys; do adb shell am force-stop $pkg; open --es preview http://10.0.2.2:9130 --es tab $tab; sleep 2; shot 3-$tab
@@ -28,6 +28,10 @@ mock() { adb shell am start -n $pkg/.MockGlassesActivity $2 >/dev/null; for _ in
   adb exec-out run-as $pkg cat files/taken.jpg > "$out/$1.jpg"
   adb logcat -d -s HermesGlasses:I | grep "mock photo" | tail -1 | grep -q "photo ok" && say "PASS $1" || { say "FAIL $1"; ok=1; }; }
 mock photo-from-simulated-glasses "" 1
+adb shell content insert --uri content://com.android.contacts/raw_contacts --bind account_type:s:x --bind account_name:s:x
+raw=$(adb shell content query --uri content://com.android.contacts/raw_contacts --projection _id | tail -1 | sed 's/.*_id=\([0-9]*\).*/\1/')
+adb shell "content insert --uri content://com.android.contacts/data --bind raw_contact_id:i:$raw --bind mimetype:s:vnd.android.cursor.item/name --bind data1:s:'Ravi Landlord'"
+adb shell "content insert --uri content://com.android.contacts/data --bind raw_contact_id:i:$raw --bind mimetype:s:vnd.android.cursor.item/phone_v2 --bind data1:s:5551234 --bind data2:i:2"
 adb shell input keyevent KEYCODE_HOME; adb shell input keyevent KEYCODE_SLEEP; sleep 5
 [ "$(phase)" = "phase: Waiting" ] && say "PASS still listening with the screen off" || { say "FAIL stopped listening with the screen off"; ok=1; }
 adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; sleep 1
@@ -40,12 +44,21 @@ adb logcat -d -s HermesGlasses:I | grep -q "phase: Connecting" && { say "FAIL wo
 open --es hear wake.raw
 for _ in $(seq 60); do seen Talking && break; sleep 1; done
 seen Talking && say "PASS heard Hey Kish" || { say "FAIL did not hear Hey Kish"; ok=1; }; shot 7-call; sleep 8; shot 7b-call
-for _ in $(seq 400); do grep -q DONE "$out/results.txt" && break; sleep 1; done
+for _ in $(seq 500); do grep -q "WATCHED\|DONE" "$out/results.txt" && break; sleep 1; done
+adb logcat -d -s HermesGlasses:I | grep -q "watch: seen" && say "PASS saw the bus" || { sleep 5; adb logcat -d -s HermesGlasses:I | grep -q "watch: seen" && say "PASS saw the bus" || { say "FAIL never saw the bus"; ok=1; }; }
+adb shell dumpsys notification --noredact > "$out/notes.txt"
+grep -q "Your bus is here" "$out/notes.txt" && say "PASS told about the bus" || { say "FAIL not told about the bus"; ok=1; }
+grep -q "Finish your booking" "$out/notes.txt" && say "PASS booking is on the phone" || { say "FAIL no booking link"; ok=1; }
+rm "$out/notes.txt"
+adb shell content query --uri content://sms/sent --projection address:body | grep -q "5551234.*Rent is two days late, sorry" && say "PASS text really went out" || { say "FAIL text not sent"; adb shell content query --uri content://sms --projection address:body:type; ok=1; }
+await Waiting 40
+open --es hear wake.raw
+for _ in $(seq 200); do grep -q DONE "$out/results.txt" && break; sleep 1; done
 shot 8-after-call
 wait $voice || ok=1
 await Waiting 40
 adb shell dumpsys notification --noredact | grep -q "timer has finished" && say "PASS timer rang" || { say "FAIL timer didn't ring"; ok=1; }
 if adb logcat -d | grep -E "FATAL EXCEPTION|Fatal signal" -A25 | grep -B2 -A25 -i "hermesglasses" > "$out/crash.txt"; then say "FAIL the app crashed"; ok=1; else say "PASS no crashes"; fi
-adb logcat -d -s HermesGlasses:I | tail -200 > "$out/app.log"
+adb logcat -d -s HermesGlasses:I | tail -300 > "$out/app.log"
 [ $ok = 0 ] && say "ALL PASSED" || say "SOMETHING FAILED"
 exit 0

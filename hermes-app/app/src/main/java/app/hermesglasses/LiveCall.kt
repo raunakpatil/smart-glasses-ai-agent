@@ -53,7 +53,7 @@ class LiveCall(
     private val onEnded: (End) -> Unit,
 ) {
     /** Why the call is over. [again]: open a new one straight away (the mode changed). [problem]: what to tell the user. */
-    data class End(val again: Boolean = false, val problem: String? = null)
+    data class End(val again: Boolean = false, val problem: String? = null, val then: (() -> Unit)? = null)
 
     private val log: (String) -> Unit = Status::log
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -77,10 +77,13 @@ class LiveCall(
     private val unasked = StringBuilder() // what the user said since the last question went to Hermes
     private val recent = StringBuilder()  // the last few minutes, so Hermes understands "that one"
     private var speaker = ""
+    private val jobs = Jobs(context.applicationContext as GlassesApp, ::ask) { then -> scope.launch { delay(4_500); end(End(then = then)) } }
     private val asking = Mutex() // one question at a time, in order
     private var working = 0
     private var quietAt = 0L // when the last speech will have finished playing
     private var goodbye: Job? = null
+    private var settledAt = -10_000L
+    private var settledReply = ""
     private var connecting: Job? = null
     private val connected = CompletableDeferred<Unit>()
 
@@ -208,7 +211,7 @@ class LiveCall(
 
     /** A chat is never left open if the call ended while it was being opened. */
     private suspend fun openChat(): HermesChat {
-        val c = hermes.openChat()
+        val c = hermes.openChat(settings.model.value)
         if (ended.get()) { c.close(); throw CancellationException("The call has ended") }
         return c
     }
@@ -254,6 +257,15 @@ class LiveCall(
             if (Skills.parse(utterance.toString(), settings.mode.value) == Skill.Goodbye) {
                 delay(2_500) // room for the voice's own goodbye
                 end()
+            } else if (jobs.waitingForYes && working == 0) {
+                // The voice sometimes answers a bare "yes" itself instead of handing it over.
+                val said = utterance.toString().trim()
+                val reply = asking.withLock { jobs.reply(said) } ?: return@launch
+                utterance.clear()
+                unasked.clear()
+                settledAt = now()
+                settledReply = reply
+                say(null, reply)
             }
         }
     }
@@ -266,6 +278,10 @@ class LiveCall(
             val question = unasked.toString().trim()
             utterance.clear()
             unasked.clear()
+            if (question.isEmpty() && now() - settledAt < 8_000) {
+                say(delegation, settledReply) // the "yes" was dealt with a moment ago
+                return
+            }
             if (question.isEmpty()) {
                 say(delegation, "Sorry, I missed that. Could you say it again?")
                 return
@@ -274,7 +290,7 @@ class LiveCall(
             val began = now()
             val reply = asking.withLock {
                 try {
-                    reply(question, Skills.parse(last.ifEmpty { question }, settings.mode.value))
+                    jobs.reply(last.ifEmpty { question }) ?: reply(question, Skills.parse(last.ifEmpty { question }, settings.mode.value))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -304,16 +320,23 @@ class LiveCall(
         Skill.CancelTimers -> if (Timers.cancelAll(context) > 0) "Timers cancelled." else "There are no timers running."
         is Skill.Play -> PhoneActions(context).play(skill.what) ?: "Here's ${skill.what}."
         is Skill.Navigate -> PhoneActions(context).navigate(skill.place) ?: "Opening directions to ${skill.place}."
-        is Skill.Tv -> TvActions(tv).run(skill)
-        Skill.Look -> try {
-            ask(question, GlassesCamera.takePhoto())
+        is Skill.Tv -> TvActions(tv, settings).run(skill)
+        null -> jobs.spoken(ask(question, null))
+        else -> try {
+            if (skill == Skill.Look) look(question) else jobs.run(skill, question)
         } catch (e: CancellationException) {
             if (e is TimeoutCancellationException) "The glasses' camera took too long. Try again in a moment." else throw e
         } catch (e: CameraException) {
             log("Camera: ${e.message}")
             "I couldn't take a photo. ${e.message}"
         }
-        null -> ask(question, null)
+    }
+
+    /** What was seen is noted on the phone, so it can be asked about later. */
+    private suspend fun look(question: String): String {
+        val answer = ask(question, GlassesCamera.takePhoto())
+        if (settings.mode.value !in listOf(Mode.Games, Mode.Translator)) (context.applicationContext as GlassesApp).sightings.add("Looked (\"${question.take(120)}\"): $answer")
+        return answer
     }
 
     private suspend fun ask(question: String, photo: ByteArray?): String {
@@ -404,7 +427,9 @@ object Briefing {
             (settings.name.value.takeIf { it.isNotEmpty() }?.let { " The user's name is $it." } ?: ""),
         "The user is wearing smart glasses with a camera and talks to you hands-free. You can see through the glasses: when they ask about " +
             "something in front of them, hand it to Hermes like any other request. Never say you can't see.",
-        "Timers, music, directions, the TV and changing mode ('cooking mode', 'chess mode') are requests too: hand them over.",
+        "These are requests too, always hand them over: timers, music, directions, calls, texts, bookings, naming a song, watching for something, " +
+            "where they left things, the TV, the laptop or a screen, and changing mode ('cooking mode', 'chess mode').",
+        "When Hermes's answer ends by asking for a yes or a choice, hand over whatever the user says next, even a single word. Never say something was sent or done unless Hermes said so.",
         "Keep everything short. When the user says goodbye, answer with one word.",
         settings.language.value.voice, settings.mode.value.briefing,
     ).filter { it.isNotEmpty() }.joinToString("\n")

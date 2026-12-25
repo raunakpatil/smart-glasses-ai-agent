@@ -14,8 +14,15 @@ import kotlinx.coroutines.launch
 
 class GlassesApp : Application() {
     /** One client for the whole app: two of them could both renew the sign-in at once, and the second would be signed out. */
-    val hermes by lazy { HermesClient(SecureStore(this), Status::log) }
-    val settings by lazy { Settings(this) }
+    private val store by lazy { SecureStore(this) }
+    val hermes by lazy { HermesClient(store, Status::log) }
+    val settings by lazy { Settings(this, store) }
+    val songs by lazy { Songs(this, store) }
+    val sightings by lazy { Sightings(store) }
+    val watcher by lazy { Watcher(this) }
+    var songToken: String
+        get() = store["audd"].orEmpty()
+        set(v) { store["audd"] = v.trim().ifEmpty { null } }
     val tv by lazy { TvRemote(this) }
     val glasses by lazy { GlassesMonitor(this) }
 

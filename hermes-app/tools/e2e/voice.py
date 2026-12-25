@@ -38,7 +38,7 @@ async def session(request):
     def on_channel(ch):
         replies = asyncio.Queue()
         ch.on("message", lambda m: replies.put_nowait(json.loads(m)))
-        asyncio.ensure_future(first(ch, replies, notes) if n == 1 else second(ch, replies, notes))
+        asyncio.ensure_future((first if n == 1 else second if n == 2 else third)(ch, replies, notes))
 
     await pc.setRemoteDescription(RTCSessionDescription(body["sdp"], "offer"))
     await pc.setLocalDescription(await pc.createAnswer())
@@ -71,6 +71,14 @@ async def first(ch, replies, notes):
         r = await ask(ch, replies, 1, "Set a timer for twenty seconds"); check("timer", r == "Timer set for 20 seconds.", r)
         r = await ask(ch, replies, 2, "What's the weather today?"); check("question goes to Hermes", r == "Fake answer 1." and "weather" in asked[-1], r)
         r = await ask(ch, replies, 3, "What am I looking at?"); check("photo reaches Hermes during a call", r.startswith("Fake answer") and len(photos) == 1 and photos[0][:2] == b"\xff\xd8" and attached[-1], r)
+        r = await ask(ch, replies, 31, "Text the landlord that rent's two days late. Be nice."); check("text is read back first", r == 'To Ravi Landlord: "Hi Ravi, sorry, rent will be two days late." Shall I send it?', r)
+        r = await ask(ch, replies, 32, "Make it shorter"); check("text can be changed", r == 'To Ravi Landlord: "Rent is two days late, sorry!" Shall I send it?', r)
+        heard(ch, "Yes, send it")  # not handed over, as the voice sometimes does
+        m = await asyncio.wait_for(replies.get(), 10); check("yes sends it", "Sent to Ravi Landlord" in json.dumps(m), json.dumps(m)[-90:])
+        ch.send(json.dumps({"type": "output_transcript.added", "item": {"text": "Sent."}}))
+        r = await ask(ch, replies, 33, "Book the 7 am to Mumbai tomorrow"); check("booking link goes to the phone", r == "The 7 am has seats. It's on your phone to finish.", r)
+        r = await ask(ch, replies, 34, "Where did I leave my keys?"); check("remembers what was seen", "Fake answer" in r and "What the user's glasses saw" in asked[-1] and "Looked" in asked[-1], r)
+        r = await ask(ch, replies, 35, "Show the score on my laptop"); check("PC not paired is explained", "isn't connected" in r, r)
         r = await ask(ch, replies, 4, "Turn the TV off"); check("TV not paired is explained", "isn't connected" in r, r)
         for ws in list(sockets): await ws.close()
         await asyncio.sleep(1)
@@ -88,19 +96,30 @@ async def second(ch, replies, notes):
     try:
         check("call reopens in the new mode", "TRANSLATOR MODE" in notes)
         check("first call was released", released == ["call-1"], str(released))
+        r = await ask(ch, replies, 1, "Tell me when my bus shows up"); check("starts watching", "tell you" in r, r)
+        for _ in range(60):
+            await asyncio.sleep(1)
+            if watched >= 2: break
+        check("watches after the call", watched >= 2 and "call-2" in released, f"{watched} looks")
+        open(out, "a").write("WATCHED\n")
+    except Exception as e:
+        check("second call", False, repr(e)); finished.set()
+
+async def third(ch, replies, notes):
+    try:
         await asyncio.sleep(4)
         heard(ch, "Okay, bye")
         for _ in range(20):
             await asyncio.sleep(1)
-            if "call-2" in released: break
-        check("bye hangs up", "call-2" in released, str(released))
+            if "call-3" in released: break
+        check("bye hangs up", "call-3" in released, str(released))
         await asyncio.sleep(1)
     except Exception as e:
-        check("second call", False, repr(e))
+        check("third call", False, repr(e))
     finished.set()
 
 KANNADA = "ನಮಸ್ಕಾರ ಗುರು, today weather ಚೆನ್ನಾಗಿದೆ. " * 25
-sockets, photos, attached = set(), [], []
+sockets, photos, attached, watched = set(), [], [], 0
 
 async def chat(request):
     ws = web.WebSocketResponse(max_msg_size=0); await ws.prepare(request); sockets.add(ws)
@@ -115,7 +134,15 @@ async def chat(request):
             asked.append(p["text"]); r = {"admission_id": f"a{len(asked)}"}
         await ws.send_str(json.dumps({"jsonrpc": "2.0", "id": q["id"], "result": r}))
         if "admission_id" in r:
-            text = KANNADA if "ಕನ್ನಡ" in p["text"] else f"Fake answer {len(asked)}."
+            global watched
+            said = p["text"]
+            special = None
+            if "Automatic check" in said:
+                watched += 1; special = "NO" if watched < 2 else "YES. Your bus is here, number 96."
+            elif "Rewrite this text" in said: special = '{"to": "x", "text": "Rent is two days late, sorry!"}'
+            elif "send a text message" in said: special = '```json\n{"to": "landlord", "text": "Hi Ravi, sorry, rent will be two days late."}\n```'
+            elif "Booking rules" in said: special = "The 7 am has seats.\nLINK: https://example.com/book"
+            text = special if special else KANNADA if "ಕನ್ನಡ" in p["text"] else f"Fake answer {len(asked)}."
             await ws.send_str(json.dumps({"jsonrpc": "2.0", "method": "event", "params": {"type": "message.complete", **r, "payload": {"text": text}}}))
     sockets.discard(ws)
     return ws
@@ -140,7 +167,7 @@ async def main():
                     web.post("/api/auth/ws-ticket", ticket)])
     run = web.AppRunner(app); await run.setup(); await web.TCPSite(run, "0.0.0.0", 9130).start()
     print("stand-in Hermes is up", flush=True)
-    try: await asyncio.wait_for(finished.wait(), 420)
+    try: await asyncio.wait_for(finished.wait(), 700)
     except asyncio.TimeoutError: check("finished in time", False)
     open(out, "a").write("DONE\n")
     sys.exit(0 if results and all(results) else 1)

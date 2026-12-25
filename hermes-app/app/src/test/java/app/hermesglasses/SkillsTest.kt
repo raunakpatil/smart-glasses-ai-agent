@@ -61,6 +61,75 @@ class SkillsTest {
         org.junit.Assert.assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 30, 20, 31, 21), GlassesCamera.toNv21(i420, 4, 2))
     }
 
+    private fun kind(want: Class<*>?, vararg said: String) = said.forEach { assertEquals(it, want, Skills.parse(it)?.javaClass) }
+
+    @Test fun callsAndTexts() {
+        all(Skill.Call("mum"), "Call mum", "Hey Kish, can you call Mum please")
+        all(Skill.Call("amma"), "Amma ge call maadi")
+        kind(Skill.Message::class.java, "Tell the landlord rent's two days late. Be nice.", "Text Ravi I'm running late", "Send a message to mum saying happy Christmas",
+            "Ravi ge message maadi late agutte anta")
+        all(null, "Tell me a joke", "Tell me about Mysore", "Call it a day", "Can you tell the difference between tea and coffee", "Ask what time it is", "Call me later")
+        assertTrue(Phonebook.isEmergency("triple zero") && Phonebook.isEmergency("000") && Phonebook.isEmergency("an ambulance"))
+        assertFalse(Phonebook.isEmergency("0400 000 000"))
+    }
+
+    @Test fun onlyAPlainYesSendsAnything() {
+        listOf("Yes", "Yeah, send it", "Howdu", "Sari, kalsu", "ok go ahead", "Yes please").forEach { assertEquals(it, true, Skills.yesNo(it)) }
+        listOf("No", "Don't send it", "Beda", "Cancel", "wait", "never mind").forEach { assertEquals(it, false, Skills.yesNo(it)) }
+        listOf("Yes but make it shorter", "Make it nicer", "What's the weather", "I said yes to the job", "no, say ten minutes", "").forEach { assertNull(it, Skills.yesNo(it)) }
+        assertTrue(Skills.isEdit("make it nicer"))
+    }
+
+    @Test fun errands() {
+        all(Skill.Book, "Book me a check-up, Thursday evening", "Book the 7 am to Mumbai tomorrow", "Can you book a table for two")
+        all(null, "What's a good book about India", "Who wrote the book the kite runner")
+        all(Skill.Song, "What's this song?", "What song is this", "Shazam this", "yaav haadu idu")
+        all(null, "What song should I play at my party")
+        kind(Skill.Watch::class.java, "Tell me when my bus shows up", "Let me know when the light turns green", "Keep an eye out for a red car", "bus bandre heli")
+        all(null, "Tell me when the match starts", "Tell me when India plays next")
+        all(Skill.StopWatching, "Stop watching")
+        all(Skill.Recall, "Where did I leave my keys?", "Where are my glasses", "Where's my wallet", "Have you seen my phone")
+        all(Skill.RememberThis, "Remember where I put my keys", "Remember this", "I'm parking here", "I parked the car here", "Remember I left my bag on the chair")
+        all(null, "Remember that I like filter coffee", "Where is Hampi")
+    }
+
+    @Test fun screens() {
+        all(Skill.Screen(ScreenAct.Play, "kgf trailer", Where.Laptop), "Play KGF trailer on my laptop", "play kgf trailer on youtube on the computer")
+        all(Skill.Screen(ScreenAct.Play, "the trailer", Where.Monitor), "Play the trailer on my monitor")
+        all(Skill.Screen(ScreenAct.Show, "the biryani recipe", Where.Both), "Show me the biryani recipe on both screens")
+        all(Skill.Screen(ScreenAct.Show, "the match score", Where.Facing), "Show me the match score on the screen I'm facing", "show the match score on this screen")
+        all(Skill.Screen(ScreenAct.Pause, "", Where.Laptop), "Pause the laptop")
+        all(Skill.Screen(ScreenAct.Louder, "", Where.Laptop), "Turn the volume up on my laptop")
+        all(Skill.Tv(TvAction.Hdmi, times = 2), "Switch to HDMI 2", "switch the TV to hdmi two")
+        all(Skill.Tv(TvAction.Console), "Turn on the PS5", "open PlayStation", "ps5 on maadi")
+        all(Skill.Tv(TvAction.OpenApp, "netflix"), "Open Netflix on the TV")
+    }
+
+    @Test fun picksThePerson() {
+        val all = listOf(Person("Ravi Landlord", "1"), Person("Ravi Kumar", "2"), Person("Mum", "3"), Person("Ramya", "4"))
+        assertEquals(listOf("Ravi Landlord"), Phonebook.match("the landlord", all).map { it.name })
+        assertEquals(listOf("Ravi Landlord", "Ravi Kumar"), Phonebook.match("Ravi", all).map { it.name })
+        assertEquals(listOf("Mum"), Phonebook.match("my mum", all).map { it.name })
+        assertEquals(emptyList<String>(), Phonebook.match("ram", all).map { it.name })
+    }
+
+    @Test fun keepsLinksAndNumbersOutOfSpeech() {
+        val (say, link, call) = Jobs.split("The 7 am IndiGo has seats.\nLINK: https://www.goindigo.in/book?x=1")
+        assertEquals("The 7 am IndiGo has seats.", say); assertEquals("https://www.goindigo.in/book?x=1", link); assertNull(call)
+        val c = Jobs.split("Smile Dental is open Thursday until 8.\nCALL: +61 3 9000 0000 | Smile Dental")
+        assertEquals(Person("Smile Dental", "+61 3 9000 0000"), c.third); assertEquals("Smile Dental is open Thursday until 8.", c.first)
+        assertNull(Jobs.split("LINK: http://insecure.example").second)
+        assertEquals("https://mail.google.com", Jobs.site("Gmail")); assertEquals("https://bbc.co.uk", Jobs.site("bbc dot co dot uk")); assertNull(Jobs.site("cat videos"))
+        assertEquals("abcdefghijk", Jobs.firstVideo("{\"videoRenderer\":{\"videoId\":\"abcdefghijk\"}}"))
+    }
+
+    @Test fun songAnswers() {
+        assertEquals("That's Warriors by Imagine Dragons.", Songs.read("""{"status":"success","result":{"artist":"Imagine Dragons","title":"Warriors"}}"""))
+        assertTrue(Songs.read("""{"status":"success","result":null}""").startsWith("I couldn't recognise"))
+        assertTrue(Songs.read("""{"status":"error","error":{"error_code":901,"error_message":"No api_token passed"}}""").contains("No api_token"))
+        assertEquals(44 + 10, Songs.wav(ByteArray(10)).size)
+    }
+
     @Test fun codingMode() = all(Skill.SwitchMode(Mode.Coding), "coding mode")
 
     @Test fun speaksLengths() {

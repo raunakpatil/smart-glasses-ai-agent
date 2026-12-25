@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.media.MediaRecorder
 import android.os.IBinder
 import android.os.PowerManager
@@ -42,6 +43,8 @@ class CallService : Service() {
     override fun onCreate() {
         super.onCreate()
         voice = PhoneVoice(this)
+        getSystemService(AudioManager::class.java).addOnModeChangedListener(mainExecutor, modeListener)
+        app.watcher.onDone = { scope.launch { if (Status.phase.value == Phase.Watching) off() } }
         awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hermesglasses:listening")
         Status.phase.onEach { if (it != Phase.Off) getSystemService(NotificationManager::class.java).notify(ID, notification(it)) }.launchIn(scope)
     }
@@ -59,6 +62,12 @@ class CallService : Service() {
                 awake?.acquire()
                 if (intent.action == TALK) talk(byVoice = false) else if (call == null) listen()
             }
+            WATCH -> try {
+                startForeground(ID, notification(Status.phase.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                awake?.acquire()
+                app.watcher.journal()
+                if (call == null && ear == null) rest()
+            } catch (e: Exception) { off() }
             HANG_UP -> if (call != null) call?.hangUp() else off()
             else -> off()
         }
@@ -74,6 +83,7 @@ class CallService : Service() {
             stopEar()
             Status.phase(Phase.Preparing)
             delay(afterMs)
+            if (onPhone) return@launch // picks up again when the phone call ends
             val onGlasses = app.settings.ear.value == Ear.Glasses
             if (onGlasses) {
                 route = AudioRoute(this@CallService, Status::log).also { it.start() }
@@ -125,10 +135,30 @@ class CallService : Service() {
         if (end.problem != null && handsFree) voice?.say("Sorry. ${end.problem}")
         when {
             end.again -> talk(handsFree)
-            app.settings.wake.value -> listen(afterMs = if (end.problem != null) 4_000 else 500)
-            else -> off()
+            end.then != null -> { end.then.invoke(); rest(afterMs = 6_000) }
+            else -> rest(afterMs = if (end.problem != null) 4_000 else 500)
         }
     }
+
+    /** Between calls: listen, just keep watching, or close. */
+    private fun rest(afterMs: Long = 0) = when {
+        app.settings.wake.value -> listen(afterMs)
+        app.watcher.active -> Status.phase(Phase.Watching)
+        else -> off()
+    }
+
+    /** A phone call needs the glasses' microphone more than the wake phrase does. */
+    private val modeListener = AudioManager.OnModeChangedListener { mode ->
+        val busy = mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE
+        if (busy && !onPhone) {
+            onPhone = true
+            if (call == null) { waiting?.cancel(); waiting = scope.launch { stopEar(); Status.phase(Phase.Preparing) } }
+        } else if (!busy && onPhone) {
+            onPhone = false
+            if (call == null) rest(afterMs = 1_500)
+        }
+    }
+    private var onPhone = false
 
     private fun off() {
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -136,6 +166,9 @@ class CallService : Service() {
     }
 
     override fun onDestroy() {
+        getSystemService(AudioManager::class.java).removeOnModeChangedListener(modeListener)
+        app.watcher.onDone = null
+        app.watcher.stop()
         waiting?.cancel()
         call?.hangUp()
         val old = ear
@@ -157,8 +190,8 @@ class CallService : Service() {
         fun action(label: String, name: String) = Notification.Action.Builder(null, label, PendingIntent.getService(this, name.hashCode(),
             Intent(this, CallService::class.java).setAction(name), PendingIntent.FLAG_IMMUTABLE)).build()
         return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentIntent(open).setOngoing(true)
-            .setContentTitle(if (inCall) "Talking to Kish" else "Say \"${app.settings.phrase.value.label}\"")
-            .setContentText(if (inCall) "The microphone is on" else "Listening on this phone only")
+            .setContentTitle(if (inCall) "Talking to Kish" else if (phase == Phase.Watching) "Watching for you" else "Say \"${app.settings.phrase.value.label}\"")
+            .setContentText(if (inCall) "The microphone is on" else app.watcher.doing.value?.let { if (it == Watcher.JOURNAL) "Remembering what you see" else "Watching: $it" } ?: "Listening on this phone only")
             .addAction(if (inCall) action("Hang up", HANG_UP) else action("Talk", TALK))
             .addAction(action("Turn off", OFF)).build()
     }
@@ -170,6 +203,8 @@ class CallService : Service() {
         private const val LISTEN = "app.hermesglasses.LISTEN"
         private const val HANG_UP = "app.hermesglasses.HANG_UP"
         private const val OFF = "app.hermesglasses.OFF"
+        private const val WATCH = "app.hermesglasses.WATCH"
+        fun remember(c: Context) { c.startForegroundService(intent(c, WATCH)) }
         private fun intent(c: Context, action: String) = Intent(c, CallService::class.java).setAction(action)
         fun talk(c: Context) { c.startForegroundService(intent(c, TALK)) }
         fun listen(c: Context) { c.startForegroundService(intent(c, LISTEN)) }

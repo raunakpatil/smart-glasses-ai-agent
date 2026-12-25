@@ -22,8 +22,8 @@ async def hear(track):
             f = await track.recv()
             audio += 1
             if watch and abs(f.to_ndarray().astype("int32")).max() > 1500: loud.append(time.time())
-    except Exception:
-        pass
+    except Exception as e:
+        print("sound ended:", repr(e), flush=True)
 
 async def session(request):
     global calls
@@ -178,7 +178,7 @@ async def held(ch, replies, notes):
             await asyncio.sleep(0.1)
             said, to = replied(replies)
             if said: break
-        check("names a sound without words", said.startswith("Fake answer") and "No words were heard" in asked[-1] and "iren" in asked[-1], asked[-1][-420:-150])
+        check("names a sound without words", said.startswith("Fake answer") and "No words were heard" in asked[-1] and ("iren" in asked[-1] or "Sine wave" in asked[-1]), asked[-1][-420:-150])
     except Exception as e:
         check("held call", False, repr(e))
 

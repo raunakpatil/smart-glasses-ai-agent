@@ -129,7 +129,7 @@ private fun title(s: WristState) = when {
     else -> when (s.phase) { "Connecting" -> "Connecting"; "Speaking" -> "Speaking"; "Thinking" -> "Thinking"; "Ending" -> "Bye"; else -> "Listening" }
 }
 
-private fun energy(s: WristState) = when { s.phase == "Speaking" -> 1f; s.inCall || s.busy -> 0.45f; else -> 0.05f }
+private fun energy(s: WristState) = when { s.phase == "Speaking" -> 1f; s.phase == "Hearing" || s.busy || s.inCall && !s.button -> 0.45f; else -> 0.05f }
 
 @Composable
 private fun Home(watch: MainActivity, s: WristState, found: Boolean, lost: Boolean) {

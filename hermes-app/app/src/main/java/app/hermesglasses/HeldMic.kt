@@ -26,7 +26,8 @@ class HeldMic(private val onQuiet: () -> Unit) {
     private var filled = 0
     private var frames = 0
     private var quiet = 0
-    private var heard = false
+    /** Whether anything rose above the background while holding. */
+    @Volatile var heard = false; private set
 
     val drained: Boolean @Synchronized get() = waiting.isEmpty()
 
@@ -88,7 +89,8 @@ class HeldMic(private val onQuiet: () -> Unit) {
             clip.addLast(frame)
             if (clip.size > 1_000) clip.removeFirst()
             frames++
-            frames >= (if (auto) LONGEST_AUTO else LONGEST) || auto && wentQuiet(frame)
+            val quietNow = wentQuiet(frame)
+            frames >= (if (auto) LONGEST_AUTO else LONGEST) || auto && quietNow
         }
         if (over) onQuiet()
     }

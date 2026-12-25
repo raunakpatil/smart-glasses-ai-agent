@@ -386,7 +386,8 @@ class LiveCall(
             var length = -1
             var steady = 0
             var waited = 0
-            while (handed == null && waited < 4_000 && !(utterance.isNotBlank() && steady >= 1_200)) {
+            val patience = if (mic.heard) 4_000 else 1_500
+            while (handed == null && waited < patience && !(utterance.isNotBlank() && steady >= 1_200)) {
                 delay(100)
                 waited += 100
                 steady = if (utterance.length == length) steady + 100 else 0
@@ -419,6 +420,8 @@ class LiveCall(
             if (reply.isNotEmpty()) say(to, reply) else if (to != null) Wire.quietly(protocol, to, "Nothing was heard.", "say_${events.incrementAndGet()}").forEach(::send)
             quietAt = now() + reply.length * 70L
             speaker = "Assistant"
+            // Nothing to follow up on: give the glasses' microphone back straight away.
+            if (reply.isEmpty()) end()
         } finally {
             working--
             settle()

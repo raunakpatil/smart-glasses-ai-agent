@@ -13,7 +13,8 @@ Say "Hey Kish", ask, and hear the answer. No server of ours in between: the phon
 - **Screens.** Plays and shows things on your Windows laptop, your monitor or both ([Kish for PC](../pc-helper)), on an Android
   TV or Google TV, and switches the TV to your console.
 - **On the watch.** Answers land on a Galaxy Watch or other Wear OS watch, with a talk button, quiet questions, and Send or Cancel for
-  calls and texts ([how to install](../watch-installer)).
+  calls and texts ([how to install](../watch-installer)). Hold the microphone button, or shake your wrist twice, and the glasses listen
+  to you, to someone talking to you, or to a sound, and answer when you let go or go quiet.
 - **On the phone.** Timers, music and directions.
 - **Your model.** Pick any model your Hermes offers, only for Kish.
 - **Languages.** Bengaluru mix (Kannada + English), Kannada, English, Hindi + English, or whatever you speak.
@@ -42,3 +43,4 @@ Android emulator, which hears the wake phrase from a recording and holds a real 
 connection. Not covered: a real watch and Google's phone-to-watch link, real glasses, Bluetooth sound, the glasses' camera, and a real TV.
 
 The screens, glasses camera and TV remote come from Ronie in this repository (MIT). The voice messages follow Hermes Agent (MIT).
+Sounds are named on the phone with YAMNet (Google, Apache 2.0). Kannada on the watch uses Noto Sans (SIL OFL).

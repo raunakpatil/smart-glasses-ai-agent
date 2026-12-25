@@ -55,7 +55,7 @@ $W logcat -c
 $W shell am start -n $pkg/$pkg.watch.TestPhoneActivity >/dev/null; sleep 2
 $W shell am start -W -n $pkg/$pkg.watch.MainActivity >/dev/null; sleep 4
 waitlog "watch button: Hello" 15 && pass "the watch says hello" || fail "no hello from the watch"
-sees "Tap to talk" "front page is ready"; shot 1-home
+sees "Hold to listen, tap to talk" "front page is ready"; shot 1-home
 $W shell input swipe 227 350 227 80 300; sleep 1; shot 1b-lower; top
 tap Talk
 waitlog "phase: Talking" 60 && pass "talk button starts a call with the phone's screen off" || fail "talk button"

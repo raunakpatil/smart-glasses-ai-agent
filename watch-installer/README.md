@@ -8,4 +8,12 @@ Puts Kish on a Galaxy Watch4 or newer (or another watch with Wear OS 4 or newer)
    watch shows under **Wireless debugging**, **Pair new device**.
 4. Open Kish on the phone once.
 
+## Start it with your wrist
+
+On the watch, open **Settings**, **Buttons and gestures** (older software: **Advanced features**, **Gestures**), then the knock-knock
+**Quick launch**, and choose **Kish**. Make a fist and bend your wrist twice, within five seconds of the screen turning on: Kish opens and
+the glasses listen until you go quiet. The same menu can put Kish on a double press of the Home key.
+
+While Kish is open: hold the microphone button to listen for as long as you like, tap it for a conversation, or shake your wrist twice.
+
 The watch only shows what the phone sends and passes on button presses. It has no internet access and no microphone access of its own.

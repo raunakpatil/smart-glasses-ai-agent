@@ -74,7 +74,7 @@ for _ in $(seq 40); do [ "$(logs | grep -o "phase: [A-Za-z]*" | tail -1)" = "pha
 sound words.raw
 xy=$(at Talk); $W shell input swipe $xy $xy 9000 & sleep 4; shot 15-holding; wait %% 2>/dev/null || sleep 6
 for _ in $(seq 40); do grep -q "^HELD" "$out/results.txt" && break; sleep 1; done; shot 16-held-answer
-sees "What time does the shop close" "the answer after holding is on the wrist" 10
+sees "WHAT TIME DOES THE SHOP CLOSE" "the answer after holding is on the wrist" 10
 $W shell input keyevent KEYCODE_BACK; for _ in $(seq 40); do [ "$(logs | grep -o "phase: [A-Za-z]*" | tail -1)" = "phase: Ready" ] && break; sleep 1; done; sound siren.raw
 python3 - <<'P' && waitlog "watch button: Listen" 8 && pass "two shakes start listening" || fail "shaking does nothing"
 import os, socket, time
@@ -87,7 +87,7 @@ s.sendall(b"sensor set gyroscope 0:0:0\n"); time.sleep(0.3); print(s.recv(9999)[
 P
 sleep 3; shot 17-listening
 for _ in $(seq 45); do grep -q "names a sound" "$out/results.txt" && break; sleep 1; done; shot 18-sound
-sees "What was that sound?" "the sound is named on the wrist" 10
+sees "WHAT WAS THAT SOUND?" "the sound is named on the wrist" 10
 $W shell input keyevent KEYCODE_HOME; sleep 30; waitlog "phase: Ready" 5
 before=$(logs | grep -c "watch button: Listen")
 $W shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $pkg/$pkg.watch.MainActivity >/dev/null; sleep 4; shot 19-opened

@@ -167,7 +167,8 @@ private fun Front(watch: MainActivity, s: WristState, found: Boolean, lost: Bool
     if (hearing) Words("Listening", 22.sp, weight = Weight.Light)
     else Row { Words("Kish", 26.sp, weight = Weight.Light); Words(".", 26.sp, weight = Weight.Light, color = Ink.live) }
     Spacer(Modifier.height(10.dp))
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val room = (LocalConfiguration.current.screenWidthDp - 28 - 2 * 46 - 88) / 2 // tighter on the 40 mm watch
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(room.coerceIn(2, 10).dp)) {
         Round(Icons.Outlined.Keyboard, "Ask quietly", { watch.type("Ask Kish") { watch.press(Act.Ask, text = it) } }, 46.dp, enabled = ready && !s.busy)
         MicButton(watch, listening = hearing && !watch.holding, enabled = ready)
         Round(Icons.Outlined.RemoveRedEye, "What am I looking at?", { watch.press(Act.Look) }, 46.dp, enabled = ready && !s.busy)

@@ -73,7 +73,7 @@ enum class Glow(val core: Color, val edge: Color) {
 }
 
 /** Inter Tight, with Noto Sans for Kannada, so mixed answers look right whatever fonts the watch has. */
-class Fonts(context: Context) {
+class Fonts(private val context: Context) {
     private fun mix(latin: Int, kannada: Int): FontFamily {
         fun family(id: Int) = SystemFamily.Builder(Font.Builder(context.resources, id).build()).build()
         return FontFamily(Typeface.CustomFallbackBuilder(family(latin)).addCustomFallback(family(kannada)).setSystemFallback("sans-serif").build())

@@ -49,7 +49,7 @@ jobs:
         working-directory: hermes-app
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon testDebugUnitTest :app:assembleRelease :watch:assembleRelease :watch:assembleDebug
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease :watch:assembleRelease :watch:assembleDebug
           ./gradlew --no-daemon :app:assembleDebug -Pabi=x86_64
           mkdir -p /tmp/apks && cp app/build/outputs/apk/release/app-release.apk /tmp/apks/Kish.apk && cp app/build/outputs/apk/debug/app-debug.apk /tmp/apks/emulator.apk
           cp watch/build/outputs/apk/release/watch-release.apk /tmp/apks/Kish-Watch.apk && cp watch/build/outputs/apk/debug/watch-debug.apk /tmp/apks/watch-emulator.apk
@@ -73,7 +73,7 @@ jobs:
           $p = Start-Process powershell -PassThru -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','pc-helper\kish-pc.ps1' -RedirectStandardOutput helper.log -RedirectStandardError helper.err
           Start-Sleep -Seconds 12
           cd hermes-app
-          .\gradlew.bat --no-daemon testDebugUnitTest --tests "app.hermesglasses.LaptopTest" -i 2>&1 | Select-String "PC:|LaptopTest|FAILED|BUILD|Error|error:"
+          .\gradlew.bat --no-daemon :app:testDebugUnitTest --tests "app.hermesglasses.LaptopTest" -i 2>&1 | Select-String "PC:|LaptopTest|FAILED|BUILD|Error|error:"
           $code = $LASTEXITCODE
           cd ..; Get-Content helper.log, helper.err
           Stop-Process -Id $p.Id -ErrorAction SilentlyContinue

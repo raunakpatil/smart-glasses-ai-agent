@@ -59,6 +59,12 @@ if ($CheckOnly) { Say (Adb version); exit 0 }
 if (-not (Test-Path $Apk)) { Stop-Here 'Kish-Watch.apk is missing. Unzip the whole folder first, then run this again from there.' }
 
 $watch = Find-Watch
+if (-not $watch -and $ConnectAt) { # paired before: the address is enough
+    Say "Connecting to the watch at $ConnectAt..."
+    Say (Adb connect $ConnectAt)
+    Start-Sleep -Seconds 1
+    $watch = Find-Watch
+}
 if (-not $watch) {
     Say ''
     Say 'The watch and this computer must be on the same Wi-Fi.' 'Cyan'

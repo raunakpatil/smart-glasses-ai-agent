@@ -62,6 +62,10 @@ jobs:
           ls -l /tmp/apks; unzip -lv /tmp/apks/Kish.apk | sort -k3 -n -r | sed -n 1,14p | sed 's/^/size: /'
           "$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs /tmp/apks/Kish.apk | head -3
           "$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs /tmp/apks/Kish-Watch.apk | head -3
+          # The two apps find each other by these names. Shrinking has removed one before, and the simulated watch can't notice.
+          for pair in Kish.apk:kish_phone Kish-Watch.apk:kish_watch; do
+            "$ANDROID_HOME"/build-tools/35.0.0/aapt2 dump resources "/tmp/apks/${pair%%:*}" | grep -A3 "array/android_wear_capabilities" | tee /dev/stderr | grep -q "${pair##*:}" || { echo "FAIL ${pair%%:*} doesn't announce ${pair##*:}"; exit 1; }
+          done
       - uses: actions/upload-artifact@v4
         with: { name: apks, path: /tmp/apks, if-no-files-found: error }
 
@@ -118,6 +122,20 @@ jobs:
           $good = Invoke-Expression "$run $more -Code 123456" | Out-String; $good; Get-Content adb.log
           if ($LASTEXITCODE -ne 0 -or $good -notmatch 'Kish is on your watch') { throw 'it did not install' }
           if (-not (Select-String -Quiet -Path adb.log -Pattern '^-s 192.168.1.5:40000 install -r -g')) { throw 'it did not install on the watch' }
+
+  # The finished apps before the slow checks, for trying a fix straight away.
+  early:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: apks, path: out }
+      - run: |
+          rm -f out/*emulator.apk; cd out && git init -q -b builds-unchecked && git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Unchecked build of ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" builds-unchecked
 
   emulator:
     needs: build

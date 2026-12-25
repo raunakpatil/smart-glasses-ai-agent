@@ -48,13 +48,14 @@ interface WatchLine {
 
 /** The link Android keeps between a phone and its watch. Google only passes messages between apps with the same name and signature. */
 class PairedWatch(private val context: Context) : WatchLine {
+    /** The watch that last sent something: it can always be answered, even before the phone has looked it up. */
+    @Volatile var heardFrom: String? = null
     private suspend fun nodes() = Wearable.getCapabilityClient(context).getCapability(Paths.ON_WATCH, CapabilityClient.FILTER_REACHABLE).await().nodes
 
     override suspend fun reachable() = quietly { nodes().isNotEmpty() } ?: false
     override suspend fun send(path: String, body: ByteArray) = quietly {
-        val to = nodes()
-        to.forEach { Wearable.getMessageClient(context).sendMessage(it.id, path, body).await() }
-        to.isNotEmpty()
+        val to = (nodes().map { it.id } + listOfNotNull(heardFrom)).distinct()
+        to.count { quietly { Wearable.getMessageClient(context).sendMessage(it, path, body).await() } != null } > 0
     } ?: false
 
     private suspend fun <T> quietly(run: suspend () -> T): T? = try {
@@ -295,6 +296,7 @@ class WatchDesk(private val app: GlassesApp) {
 class WatchListener : WearableListenerService() {
     override fun onMessageReceived(m: MessageEvent) {
         val desk = (application as GlassesApp).desk
+        (desk.line as? PairedWatch)?.heardFrom = m.sourceNodeId
         // Without the service nothing else keeps the app alive, so stay in here until the answer is out.
         if (CallService.isRunning) CoroutineScope(Dispatchers.Main).launch { // in the order they were pressed
             desk.receive(m.path, m.data) }

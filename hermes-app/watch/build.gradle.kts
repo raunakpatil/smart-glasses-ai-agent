@@ -12,18 +12,19 @@ android {
         applicationId = "app.hermesglasses" // the phone and the watch only talk to each other under the same name and signature
         minSdk = 33 // Wear OS 4, what the Galaxy Watch6 shipped with
         targetSdk = 34
-        versionCode = 230
-        versionName = "2.3.0"
+        versionCode = 231
+        versionName = "2.3.1"
     }
 
     System.getenv("HERMES_KEYSTORE")?.let { path ->
         signingConfigs.getByName("debug") { storeFile = file(path); storePassword = "android"; keyAlias = "app"; keyPassword = "android" }
     }
 
-    // Both are shrunk: a watch starts a small app noticeably faster, and the tests should run what ships.
+    // The code is shrunk, the resources aren't: Google's link looks up android_wear_capabilities by name, and shrinking removed it.
+    // Both are treated the same: a watch starts a small app noticeably faster, and the tests should run what ships.
     buildTypes {
-        release { isMinifyEnabled = true; isShrinkResources = true; signingConfig = signingConfigs.getByName("debug") }
-        debug { isMinifyEnabled = true; isShrinkResources = true }
+        release { isMinifyEnabled = true; signingConfig = signingConfigs.getByName("debug") }
+        debug { isMinifyEnabled = true }
         all { proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) }
     }
     sourceSets["main"].apply { java.srcDir("../shared/java"); res.srcDir("../shared/res") }

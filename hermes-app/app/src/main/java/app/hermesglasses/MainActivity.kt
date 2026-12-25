@@ -36,7 +36,7 @@ class Actions(
     val talk: () -> Unit, val hangUp: () -> Unit, val wake: (Boolean) -> Unit,
     val signIn: (String) -> Unit, val cancelSignIn: () -> Unit, val signOut: () -> Unit,
     val connectGlasses: () -> Unit, val allowCamera: () -> Unit, val updateGlasses: () -> Unit,
-    val allowPeople: () -> Unit, val allowOpening: () -> Unit, val allowBackground: () -> Unit, val relisten: () -> Unit,
+    val allowPeople: () -> Unit, val allowOpening: () -> Unit, val allowBackground: () -> Unit, val relisten: () -> Unit, val watch: (Boolean) -> Unit,
 )
 
 class MainActivity : ComponentActivity() {
@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var signingIn: Job? = null
     private var afterMic: (() -> Unit)? = null
+    private var findingWatch: Job? = null
 
     var signInBusy by mutableStateOf(false); private set
     var notice by mutableStateOf<String?>(null)
@@ -82,7 +83,7 @@ class MainActivity : ComponentActivity() {
             wake = ::setWake,
             signIn = ::signIn,
             cancelSignIn = { signingIn?.cancel() },
-            signOut = { CallService.off(this); app.hermes.signOut(); app.settings.setWake(false); app.signedOut(); Status.clear(); version++ },
+            signOut = { CallService.off(this); app.hermes.signOut(); app.settings.setWake(false); app.signedOut(); Status.clear(); app.desk.clear(); version++ },
             connectGlasses = ::connectGlasses,
             allowCamera = { safely { askCamera.launch(Permission.CAMERA) } },
             updateGlasses = { safely { Wearables.openDATGlassesAppUpdate(this) } },
@@ -92,6 +93,7 @@ class MainActivity : ComponentActivity() {
             allowOpening = { safely { startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) } },
             allowBackground = { safely { startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } },
             relisten = { if (app.settings.wake.value && Status.phase.value in listOf(Phase.Preparing, Phase.Waiting, Phase.Resting)) CallService.listen(this) },
+            watch = { app.settings.setWatch(it); if (it) withMic(::readyForWatch) else readyForWatch() },
         )
         setContent { KishUi(app, this, actions) }
     }
@@ -130,6 +132,20 @@ class MainActivity : ComponentActivity() {
         if (app.settings.wake.value && app.hermes.signedIn && Status.phase.value == Phase.Off && allowed(Manifest.permission.RECORD_AUDIO)) {
             safely { CallService.listen(this) }
         }
+        findingWatch?.cancel()
+        findingWatch = scope.launch { app.desk.find(); readyForWatch() }
+    }
+
+    override fun onPause() {
+        findingWatch?.cancel() // the microphone can only be readied while the app is on screen
+        super.onPause()
+    }
+
+    /** Keeps Kish running for the watch's talk button, or lets it close if that isn't wanted any more. */
+    private fun readyForWatch() {
+        val phase = Status.phase.value
+        if (!app.hermes.signedIn || !allowed(Manifest.permission.RECORD_AUDIO)) return
+        if (app.desk.wanted && phase == Phase.Off || !app.desk.wanted && phase == Phase.Ready) safely { CallService.ready(this) }
     }
 
     override fun onDestroy() {
@@ -153,7 +169,7 @@ class MainActivity : ComponentActivity() {
         if (on) withMic { app.settings.setWake(true); CallService.listen(this) }
         else {
             app.settings.setWake(false)
-            if (Status.phase.value in listOf(Phase.Preparing, Phase.Waiting, Phase.Resting)) CallService.off(this)
+            if (Status.phase.value in listOf(Phase.Preparing, Phase.Waiting, Phase.Resting)) CallService.ready(this) // closes if nothing else needs it
         }
     }
 

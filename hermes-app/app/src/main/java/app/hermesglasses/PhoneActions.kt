@@ -20,6 +20,9 @@ class PhoneActions(private val context: Context) {
         return if (open(music) || open(youtube)) null else "Sorry, I couldn't find a music app on your phone."
     }
 
+    /** A page from an earlier answer. False when Android doesn't let the app open it by itself. */
+    fun page(url: String): Boolean = allowed && open(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+
     fun navigate(place: String): String? {
         if (!allowed) return NEEDS
         val go = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(place)))

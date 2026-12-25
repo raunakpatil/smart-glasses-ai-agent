@@ -63,6 +63,15 @@ class Settings(context: Context, private val secure: Store) {
     /** The paired PC's address; its pairing code is in [SecureStore]. */
     val pc: StateFlow<String> = _pc
 
+    private val _watch = MutableStateFlow(prefs.getBoolean("watch", true))
+    /** Whether the watch's talk button should always work, which needs the app to stay running. */
+    val watch: StateFlow<Boolean> = _watch
+    private val _watchSeen = MutableStateFlow(prefs.getBoolean("watchSeen", false))
+    /** Whether Kish has ever been found on a watch. */
+    val watchSeen: StateFlow<Boolean> = _watchSeen
+
+    fun setWatch(on: Boolean) { _watch.value = on; prefs.edit().putBoolean("watch", on).apply() }
+    fun setWatchSeen() { if (!_watchSeen.value) { _watchSeen.value = true; prefs.edit().putBoolean("watchSeen", true).apply() } }
     fun setModel(m: String) { _model.value = m; prefs.edit().putString("model", m).apply() }
     fun setConsolePort(n: Int) { _consolePort.value = n; prefs.edit().putInt("console", n).apply() }
     fun setPc(host: String, code: String) { secure["pc_code"] = code.ifEmpty { null }; _pc.value = host; prefs.edit().putString("pc", host).apply() }
@@ -73,9 +82,10 @@ class Settings(context: Context, private val secure: Store) {
         enumValues<T>().firstOrNull { it.name == prefs.getString(name, null) } ?: otherwise
 }
 
+/** [Ready]: not listening, but there for the watch's talk button. */
 enum class Phase {
-    Off, Preparing, Waiting, Resting, Watching, Connecting, Talking, Speaking, Thinking, Ending;
-    val inCall get() = this !in listOf(Off, Preparing, Waiting, Resting, Watching)
+    Off, Ready, Preparing, Waiting, Resting, Watching, Connecting, Talking, Speaking, Thinking, Ending;
+    val inCall get() = this !in listOf(Off, Ready, Preparing, Waiting, Resting, Watching)
 }
 
 /** Whether the user's Hermes answers. */

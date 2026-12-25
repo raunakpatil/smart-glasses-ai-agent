@@ -94,7 +94,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
 enum class VoiceStatus { Off, Starting, Waiting, Listening, Speaking }
 
 val Phase.voice get() = when (this) {
-    Phase.Off, Phase.Ending -> VoiceStatus.Off
+    Phase.Off, Phase.Ready, Phase.Ending -> VoiceStatus.Off
     Phase.Preparing, Phase.Connecting -> VoiceStatus.Starting
     Phase.Waiting, Phase.Watching, Phase.Resting -> VoiceStatus.Waiting
     Phase.Talking, Phase.Thinking -> VoiceStatus.Listening
@@ -163,6 +163,7 @@ private fun KishApp(app: GlassesApp, screen: MainActivity, act: Actions) {
                                     ScreenTitle("Devices", "Your glasses, phone, TV and the Hermes they all talk to.")
                                     ListeningSection(app, screen, act)
                                     GlassesCameraSection(screen, act)
+                                    WatchSection(app, act)
                                     PhoneSection(screen, act)
                                     PeopleSection(screen, act)
                                     LaptopSection(app)
@@ -220,6 +221,42 @@ private fun ListeningSection(app: GlassesApp, screen: MainActivity, act: Actions
             Spacer(Modifier.height(10.dp))
             GhostPill("Open battery settings", act.allowBackground, Modifier.fillMaxWidth())
         }
+    }
+}
+
+@Composable
+private fun WatchSection(app: GlassesApp, act: Actions) {
+    val scope = rememberCoroutineScope()
+    val linked by app.desk.linked.collectAsState()
+    val seen by app.settings.watchSeen.collectAsState()
+    val on by app.settings.watch.collectAsState()
+    var busy by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf<String?>(null) }
+    SectionLabel("Watch")
+    GlowCard(Modifier.fillMaxWidth(), glow = Glows.Rose, from = GlowFrom.TopRight, strength = if (linked) 0.6f else 0.25f) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(Icons.Outlined.Watch, bg = Color.Black.copy(alpha = 0.35f))
+            StatusPill(if (linked) "Connected" else if (seen) "Not in reach" else "Not set up", ok = linked)
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("Kish on your watch", style = MaterialTheme.typography.titleLarge, color = Look.ink.onCard)
+        Text("Answers land on your wrist. Send or cancel a text, pick a contact, ask quietly or start talking there, with the phone in your pocket.",
+            style = MaterialTheme.typography.bodySmall, color = Look.ink.onCard2)
+        if (seen) {
+            HorizontalDivider(color = Look.ink.line, modifier = Modifier.padding(vertical = 12.dp))
+            SettingRow(Icons.Outlined.Mic, "Talk button always ready", "Kish stays running without listening, so the button on the watch works. Open Kish once after restarting the phone.") {
+                RSwitch(on, act.watch)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        GhostPill(if (busy) "Looking for it…" else "Send a test to the watch", {
+            busy = true
+            scope.launch {
+                note = if (app.desk.test()) "Sent. Your watch should buzz." else "I can't find Kish on a watch. Install it there first, and keep the watch near the phone."
+                busy = false
+            }
+        }, Modifier.fillMaxWidth(), enabled = !busy)
+        note?.let { Spacer(Modifier.height(8.dp)); Note(it) }
     }
 }
 

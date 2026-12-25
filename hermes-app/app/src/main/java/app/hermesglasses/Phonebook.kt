@@ -50,7 +50,8 @@ class Phonebook(private val context: Context) {
         nm.createNotificationChannel(NotificationChannel(LINKS, "Things to finish on your phone", NotificationManager.IMPORTANCE_HIGH))
         val open = PendingIntent.getActivity(context, url.hashCode(), Intent(Intent.ACTION_VIEW, Uri.parse(url)), PendingIntent.FLAG_IMMUTABLE)
         nm.notify(20_000 + (url.hashCode() and 0xFFF), Notification.Builder(context, LINKS).setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title).setContentText(Uri.parse(url).host).setContentIntent(open).setAutoCancel(true).build())
+            .setContentTitle(title).setContentText(Uri.parse(url).host).setContentIntent(open).setAutoCancel(true)
+            .setLocalOnly((context.applicationContext as GlassesApp).desk.linked.value).build())
     }
 
     companion object {

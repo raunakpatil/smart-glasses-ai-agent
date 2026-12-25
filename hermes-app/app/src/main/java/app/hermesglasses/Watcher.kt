@@ -141,7 +141,8 @@ class Watcher(private val app: GlassesApp) {
         nm.createNotificationChannel(NotificationChannel("watch", "Watching for you", NotificationManager.IMPORTANCE_HIGH))
         val open = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         nm.notify(3, Notification.Builder(app, "watch").setSmallIcon(R.drawable.ic_notification).setContentTitle("Kish").setContentText(text)
-            .setContentIntent(open).setAutoCancel(true).build())
+            .setContentIntent(open).setAutoCancel(true).setLocalOnly(app.desk.linked.value).build())
+        app.desk.alert("", text)
         Status.log(text)
     }
 

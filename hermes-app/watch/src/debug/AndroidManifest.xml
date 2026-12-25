@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Test build only: the shipped watch app has no internet access. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application>
+        <activity android:name=".TestPhoneActivity" android:exported="true" android:theme="@android:style/Theme.NoDisplay" />
+    </application>
+</manifest>

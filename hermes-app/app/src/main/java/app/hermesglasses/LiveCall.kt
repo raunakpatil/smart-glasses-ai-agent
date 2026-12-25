@@ -15,7 +15,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -49,7 +48,6 @@ class LiveCall(
     private val context: Context,
     private val hermes: HermesClient,
     private val settings: Settings,
-    private val tv: TvRemote,
     private val onEnded: (End) -> Unit,
 ) {
     /** Why the call is over. [again]: open a new one straight away (the mode changed). [problem]: what to tell the user. */
@@ -67,7 +65,6 @@ class LiveCall(
     private var peer: PeerConnection? = null
     private var channel: DataChannel? = null
     private var module: JavaAudioDeviceModule? = null
-    private var chat: HermesChat? = null
     private var protocol = "live"
     private var greeting = ""
     private var greeted = false
@@ -77,7 +74,7 @@ class LiveCall(
     private val unasked = StringBuilder() // what the user said since the last question went to Hermes
     private val recent = StringBuilder()  // the last few minutes, so Hermes understands "that one"
     private var speaker = ""
-    private val jobs = Jobs(context.applicationContext as GlassesApp, ::ask) { then -> scope.launch { delay(4_500); end(End(then = then)) } }
+    private val answers = Answers(context.applicationContext as GlassesApp, aloud = true, { recent.toString() }, ::endThen)
     private val asking = Mutex() // one question at a time, in order
     private var working = 0
     private var quietAt = 0L // when the last speech will have finished playing
@@ -133,7 +130,7 @@ class LiveCall(
         hermes.wake()
         audio.start()
         // Opened alongside the call, so the first answer doesn't wait for it. If it fails, the first question tries again.
-        scope.launch { runCatching { chat = openChat() } }
+        scope.launch { runCatching { answers.open() } }
         PeerConnectionFactory.initialize(
             PeerConnectionFactory.InitializationOptions.builder(context.applicationContext).createInitializationOptions()
         )
@@ -209,13 +206,6 @@ class LiveCall(
         applied { pc.setRemoteDescription(it, SessionDescription(SessionDescription.Type.ANSWER, sdp)) }
     }
 
-    /** A chat is never left open if the call ended while it was being opened. */
-    private suspend fun openChat(): HermesChat {
-        val c = hermes.openChat(settings.model.value)
-        if (ended.get()) { c.close(); throw CancellationException("The call has ended") }
-        return c
-    }
-
     private fun greet() {
         if (greeted || greeting.isEmpty() || protocol.isEmpty()) return
         greeted = true
@@ -257,10 +247,10 @@ class LiveCall(
             if (Skills.parse(utterance.toString(), settings.mode.value) == Skill.Goodbye) {
                 delay(2_500) // room for the voice's own goodbye
                 end()
-            } else if (jobs.waitingForYes && working == 0) {
+            } else if (answers.jobs.waitingForYes && working == 0) {
                 // The voice sometimes answers a bare "yes" itself instead of handing it over.
                 val said = utterance.toString().trim()
-                val reply = asking.withLock { jobs.reply(said) } ?: return@launch
+                val reply = asking.withLock { answers.confirm(said) } ?: return@launch
                 utterance.clear()
                 unasked.clear()
                 settledAt = now()
@@ -290,7 +280,7 @@ class LiveCall(
             val began = now()
             val reply = asking.withLock {
                 try {
-                    jobs.reply(last.ifEmpty { question }) ?: reply(question, Skills.parse(last.ifEmpty { question }, settings.mode.value))
+                    answers.confirm(last.ifEmpty { question }) ?: reply(question, Skills.parse(last.ifEmpty { question }, settings.mode.value))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -307,56 +297,19 @@ class LiveCall(
         }
     }
 
-    /** What to say: the phone handles its own jobs, Hermes answers the rest. */
-    private suspend fun reply(question: String, skill: Skill?): String = when (skill) {
-        Skill.Goodbye -> { scope.launch { delay(2_500); end() }; "Bye!" }
-        is Skill.SwitchMode -> {
-            settings.setMode(skill.mode)
-            log("Mode: ${skill.mode.label}")
-            scope.launch { delay(3_000); end(End(again = true)) }
-            "${skill.mode.label} mode. One moment."
+    /** Two things only a call can do; everything else is the same wherever it was asked. */
+    private suspend fun reply(question: String, skill: Skill?): String = answers.reply(question, skill).also {
+        when (skill) {
+            Skill.Goodbye -> scope.launch { delay(2_500); end() }
+            is Skill.SwitchMode -> scope.launch { delay(3_000); end(End(again = true)) }
+            else -> Unit
         }
-        is Skill.Timer -> { Timers.set(context, skill.seconds); "Timer set for ${Skills.spoken(skill.seconds)}." }
-        Skill.CancelTimers -> if (Timers.cancelAll(context) > 0) "Timers cancelled." else "There are no timers running."
-        is Skill.Play -> PhoneActions(context).play(skill.what) ?: "Here's ${skill.what}."
-        is Skill.Navigate -> PhoneActions(context).navigate(skill.place) ?: "Opening directions to ${skill.place}."
-        is Skill.Tv -> TvActions(tv, settings).run(skill)
-        null -> jobs.spoken(ask(question, null))
-        else -> try {
-            if (skill == Skill.Look) look(question) else jobs.run(skill, question)
-        } catch (e: CancellationException) {
-            if (e is TimeoutCancellationException) "The glasses' camera took too long. Try again in a moment." else throw e
-        } catch (e: CameraException) {
-            log("Camera: ${e.message}")
-            "I couldn't take a photo. ${e.message}"
-        }
-    }
+    } + if (skill is Skill.SwitchMode) " One moment." else ""
 
-    /** What was seen is noted on the phone, so it can be asked about later. */
-    private suspend fun look(question: String): String {
-        val answer = ask(question, GlassesCamera.takePhoto())
-        if (settings.mode.value !in listOf(Mode.Games, Mode.Translator)) (context.applicationContext as GlassesApp).sightings.add("Looked (\"${question.take(120)}\"): $answer")
-        return answer
-    }
+    /** Something was decided on the watch: say how it went. */
+    fun tell(text: String) { scope.launch { if (!ended.get()) { say(null, text); quietAt = now() + text.length * 70L } } }
 
-    private suspend fun ask(question: String, photo: ByteArray?): String {
-        val text = Briefing.question(settings, question, photo != null)
-        repeat(2) { attempt ->
-            try {
-                val open = chat?.takeIf { !it.closed } ?: openChat().also { chat = it }
-                return open.ask(text, recent.toString(), photo)
-            } catch (e: TimeoutCancellationException) {
-                return "Sorry, that took too long. Please try again."
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                log("Hermes: ${e.message ?: e.javaClass.simpleName}")
-                // A dropped line gets one more go on a new one. Anything else would only fail again.
-                if (attempt == 1 || chat?.closed != true) return "Sorry, I couldn't reach Hermes just now."
-            }
-        }
-        return "Sorry, I couldn't reach Hermes just now."
-    }
+    fun endThen(then: () -> Unit) { scope.launch { delay(4_500); end(End(then = then)) } }
 
     private fun note(who: String, text: String) {
         if (who != speaker) {
@@ -385,7 +338,7 @@ class LiveCall(
                 connecting?.cancelAndJoin() // nothing may still be building the call while it's taken apart
                 runCatching { send(Wire.close()) }
                 delay(200)
-                chat?.close()
+                answers.close()
                 // The channel belongs to the call: closing the call first would leave it dangling.
                 runCatching { channel?.unregisterObserver(); channel?.dispose() }
                 runCatching { peer?.dispose() }

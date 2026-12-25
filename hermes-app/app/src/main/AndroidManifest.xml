@@ -66,6 +66,15 @@
             android:name=".CallService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+        <!-- Button presses on the watch. Google Play services only delivers them from the same app with the same signature. -->
+        <service
+            android:name=".WatchListener"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/kish" />
+            </intent-filter>
+        </service>
         <receiver
             android:name=".TimerReceiver"
             android:exported="false" />

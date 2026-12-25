@@ -46,9 +46,10 @@ class CallService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        running = this
         voice = PhoneVoice(this)
         getSystemService(AudioManager::class.java).addOnModeChangedListener(mainExecutor, modeListener)
-        app.watcher.onDone = { scope.launch { if (Status.phase.value == Phase.Watching) off() else keepAwake(Status.phase.value) } }
+        app.watcher.onDone = { scope.launch { if (Status.phase.value == Phase.Watching) rest() else keepAwake(Status.phase.value) } }
         awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hermesglasses:listening").apply { setReferenceCounted(false) }
         // Glasses put away or put on, heat and battery decide whether listening is worth its power.
         combine(app.glasses.name.map { it != null }, app.energy.rest, app.settings.ear) { _, _, _ -> restReason() }.distinctUntilChanged().drop(1).onEach {
@@ -74,6 +75,11 @@ class CallService : Service() {
                 startForeground(ID, notification(Status.phase.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
                 app.watcher.journal()
                 if (call == null && ear == null) rest()
+            } catch (e: Exception) { off() }
+            // Also when hands-free or the watch's button was switched off: whatever is still wanted decides what happens next.
+            READY -> try {
+                startForeground(ID, notification(Status.phase.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                if (call == null) { val before = waiting; waiting = scope.launch { before?.cancel(); before?.join(); stopEar(); rest() } }
             } catch (e: Exception) { off() }
             HANG_UP -> if (call != null) call?.hangUp() else off()
             else -> off()
@@ -120,7 +126,7 @@ class CallService : Service() {
 
     /** The processor may only be kept awake while there is something to hear, say or look for. */
     private fun keepAwake(phase: Phase) {
-        val needed = phase !in listOf(Phase.Off, Phase.Resting) || app.watcher.active
+        val needed = phase !in listOf(Phase.Off, Phase.Ready, Phase.Resting) || app.watcher.active
         awake?.let { if (needed && !it.isHeld) it.acquire() else if (!needed && it.isHeld) it.release() }
     }
 
@@ -135,7 +141,7 @@ class CallService : Service() {
     private fun talk(byVoice: Boolean) {
         if (call != null) return
         handsFree = byVoice
-        val c = LiveCall(this, app.hermes, app.settings, app.tv, onEnded = { end -> scope.launch { ended(end) } })
+        val c = LiveCall(this, app.hermes, app.settings, onEnded = { end -> scope.launch { ended(end) } })
         call = c
         val before = waiting
         waiting = scope.launch {
@@ -163,10 +169,11 @@ class CallService : Service() {
         }
     }
 
-    /** Between calls: listen, just keep watching, or close. */
+    /** Between calls: listen, just keep watching, stay ready for the watch, or close. */
     private fun rest(afterMs: Long = 0) = when {
         app.settings.wake.value -> listen(afterMs)
         app.watcher.active -> Status.phase(Phase.Watching)
+        app.desk.wanted -> Status.phase(Phase.Ready)
         else -> off()
     }
 
@@ -189,6 +196,7 @@ class CallService : Service() {
     }
 
     override fun onDestroy() {
+        running = null
         getSystemService(AudioManager::class.java).removeOnModeChangedListener(modeListener)
         app.watcher.onDone = null
         app.watcher.stop()
@@ -214,8 +222,8 @@ class CallService : Service() {
         fun action(label: String, name: String) = Notification.Action.Builder(null, label, PendingIntent.getService(this, name.hashCode(),
             Intent(this, CallService::class.java).setAction(name), PendingIntent.FLAG_IMMUTABLE)).build()
         return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentIntent(open).setOngoing(true)
-            .setContentTitle(if (inCall) "Talking to Kish" else if (phase == Phase.Watching) "Watching for you" else if (phase == Phase.Resting) "Hands-free is resting" else "Say \"${app.settings.phrase.value.label}\"")
-            .setContentText(if (inCall) "The microphone is on" else app.watcher.doing.value?.let { if (it == Watcher.JOURNAL) "Remembering what you see" else "Watching: $it" } ?: app.resting.value?.takeIf { phase == Phase.Resting }?.label ?: "Listening on this phone only")
+            .setContentTitle(if (inCall) "Talking to Kish" else if (phase == Phase.Watching) "Watching for you" else if (phase == Phase.Resting) "Hands-free is resting" else if (phase == Phase.Ready) "Ready for your watch" else "Say \"${app.settings.phrase.value.label}\"")
+            .setContentText(if (inCall) "The microphone is on" else app.watcher.doing.value?.let { if (it == Watcher.JOURNAL) "Remembering what you see" else "Watching: $it" } ?: app.resting.value?.takeIf { phase == Phase.Resting }?.label ?: if (phase == Phase.Ready) "Not listening. Press talk on the watch to start" else "Listening on this phone only")
             .addAction(if (inCall) action("Hang up", HANG_UP) else action("Talk", TALK))
             .addAction(action("Turn off", OFF)).build()
     }
@@ -228,6 +236,28 @@ class CallService : Service() {
         private const val HANG_UP = "app.hermesglasses.HANG_UP"
         private const val OFF = "app.hermesglasses.OFF"
         private const val WATCH = "app.hermesglasses.WATCH"
+        private const val READY = "app.hermesglasses.READY"
+        private var running: CallService? = null
+        val isRunning get() = running != null
+
+        /** From the watch: starts talking if the app is already running. Android doesn't let it start by itself. Null when it worked. */
+        fun talkFromWatch(): String? {
+            val s = running ?: return "Open Kish on your phone once. After that this button works."
+            if (s.onPhone) return "You're on a phone call."
+            s.talk(byVoice = true)
+            return null
+        }
+        fun stopFromWatch() { running?.call?.hangUp() }
+        /** Says it in the call that's going on, if there is one. */
+        fun tell(text: String) { running?.call?.tell(text) }
+        /** Ends the call that's going on, if any, and then does something. */
+        fun endThen(then: () -> Unit) {
+            running?.call?.let { return it.endThen(then) }
+            then()
+            running?.keepAwake(Status.phase.value) // it may have started watching for something
+        }
+        /** Stays running without listening, or closes if nothing needs it. */
+        fun ready(c: Context) { c.startForegroundService(intent(c, READY)) }
         fun remember(c: Context) { c.startForegroundService(intent(c, WATCH)) }
         private fun intent(c: Context, action: String) = Intent(c, CallService::class.java).setAction(action)
         fun talk(c: Context) { c.startForegroundService(intent(c, TALK)) }

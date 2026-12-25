@@ -49,11 +49,13 @@ jobs:
         working-directory: hermes-app
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon testDebugUnitTest assembleRelease
-          ./gradlew --no-daemon assembleDebug -Pabi=x86_64
+          ./gradlew --no-daemon testDebugUnitTest :app:assembleRelease :watch:assembleRelease :watch:assembleDebug
+          ./gradlew --no-daemon :app:assembleDebug -Pabi=x86_64
           mkdir -p /tmp/apks && cp app/build/outputs/apk/release/app-release.apk /tmp/apks/Kish.apk && cp app/build/outputs/apk/debug/app-debug.apk /tmp/apks/emulator.apk
+          cp watch/build/outputs/apk/release/watch-release.apk /tmp/apks/Kish-Watch.apk && cp watch/build/outputs/apk/debug/watch-debug.apk /tmp/apks/watch-emulator.apk
           ls -l /tmp/apks; unzip -lv /tmp/apks/Kish.apk | sort -k3 -n -r | sed -n 1,14p | sed 's/^/size: /'
           "$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs /tmp/apks/Kish.apk | head -3
+          "$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs /tmp/apks/Kish-Watch.apk | head -3
       - uses: actions/upload-artifact@v4
         with: { name: apks, path: /tmp/apks, if-no-files-found: error }
 
@@ -83,7 +85,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       actions: read # reads the last release build, to compare its power use
-      contents: write # puts the finished app and the pictures on the "builds" branch
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -106,13 +108,55 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none
           script: hermes-app/tools/e2e/emulator.sh "$GITHUB_WORKSPACE/out" "$GITHUB_WORKSPACE/apks/emulator.apk" "$GITHUB_WORKSPACE/before/emulator.apk"
-      - name: Publish the app and the pictures
+      - uses: actions/upload-artifact@v4
         if: always()
-        run: |
-          cat out/results.txt out/power.txt out/crash.txt; echo ---- ; tail -40 out/voice.log; echo ----; cat out/app.log
-          cp apks/Kish.apk out/
+        with: { name: phone-results, path: out }
+      - run: grep -q "ALL PASSED" out/results.txt
+
+  watch:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v4
+        with: { name: apks, path: apks }
+      - run: |
+          pip install -q aiohttp aiortc
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none
+          script: hermes-app/tools/e2e/watch.sh "$GITHUB_WORKSPACE/out" "$GITHUB_WORKSPACE/apks/emulator.apk" "$GITHUB_WORKSPACE/apks/watch-emulator.apk"
+      - run: cat out/results.txt out/crash.txt; echo ----; tail -40 out/voice.log; echo ----; cat out/app.log
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: watch-results, path: out }
+      - run: grep -q "ALL PASSED" out/results.txt
+
+  publish:
+    needs: [build, emulator, watch]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # puts the finished apps and the pictures on the "builds" branch
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: got }
+      - run: |
+          mkdir -p out && cp -r got/phone-results/. out/ && mkdir -p out/watch && cp -r got/watch-results/. out/watch/ || true
+          cp got/apks/Kish.apk got/apks/Kish-Watch.apk out/
           (cd pc-helper && zip -qr ../out/Kish-for-PC.zip .)
           cd out && git init -q -b builds && git add -A
           git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Build of ${GITHUB_SHA::7}"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" builds
-      - run: grep -q "ALL PASSED" out/results.txt

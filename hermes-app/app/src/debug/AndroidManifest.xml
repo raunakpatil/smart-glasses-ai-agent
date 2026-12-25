@@ -2,5 +2,6 @@
     <!-- Only in the test build, whose stand-in Hermes runs on the same computer. The real app refuses anything but https. -->
     <application android:usesCleartextTraffic="true">
         <activity android:name=".MockGlassesActivity" android:exported="true" android:theme="@android:style/Theme.NoDisplay" />
+        <activity android:name=".TestWatchActivity" android:exported="true" android:theme="@android:style/Theme.NoDisplay" />
     </application>
 </manifest>

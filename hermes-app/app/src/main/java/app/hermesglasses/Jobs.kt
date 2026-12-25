@@ -12,22 +12,56 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+/** What Kish is waiting for a yes to. */
+sealed class Pending(val aloud: Boolean) {
+    val at = System.currentTimeMillis()
+    val id = java.util.UUID.randomUUID().toString()
+    /** A button on the watch shows exactly what it does, so it stays valid longer than a spoken yes. */
+    val isOpen get() = System.currentTimeMillis() - at < 10 * 60_000
+
+    class Text(val to: Person, val words: String, aloud: Boolean) : Pending(aloud)
+    class Call(val to: Person, aloud: Boolean) : Pending(aloud)
+    class Choose(val people: List<Person>, val then: suspend (Person) -> String, aloud: Boolean) : Pending(aloud)
+}
+
 /**
  * The errands: calls, texts, bookings, songs, watching, remembering and screens. Anything that reaches another person is read
  * back first and only happens after a clear yes.
  *
- * [ask] puts a question to Hermes, with a photo if there is one. [endThen] hangs up and then does something.
+ * [ask] puts a question to Hermes, with a photo if there is one. [endThen] hangs up and then does something. What waits for a yes
+ * is kept in one place for the whole app, so the watch can answer it after the call has ended.
  */
-class Jobs(private val app: GlassesApp, private val ask: suspend (String, ByteArray?) -> String, private val endThen: (() -> Unit) -> Unit) {
+class Jobs(private val app: GlassesApp, private val aloud: Boolean, private val ask: suspend (String, ByteArray?) -> String, private val endThen: (() -> Unit) -> Unit) {
     private val phone = Phonebook(app)
 
-    private sealed interface Pending { val at: Long }
-    private class Text(val to: Person, val words: String, override val at: Long = System.currentTimeMillis()) : Pending
-    private class Call(val to: Person, override val at: Long = System.currentTimeMillis()) : Pending
-    private class Choose(val people: List<Person>, val then: suspend (Person) -> String, override val at: Long = System.currentTimeMillis()) : Pending
-    private var pending: Pending? = null
+    private var pending by app::pending
+    private var link: String? = null
 
-    val waitingForYes get() = pending?.let { System.currentTimeMillis() - it.at < 90_000 } == true
+    /** A spoken yes only counts for something that was read out, and not for long: "yes" is easily said about something else. */
+    val waitingForYes get() = pending?.let { it.aloud && System.currentTimeMillis() - it.at < 90_000 } == true
+
+    /** The page left to finish on the phone by the last answer. */
+    fun takeLink(): String? = link.also { link = null }
+
+    /** A button on the watch: [yes] or no, or which one of several people. */
+    suspend fun decide(p: Pending, yes: Boolean, pick: Int = -1): String {
+        pending = null // first, so that a second tap can't send it again
+        return when {
+            !yes -> "Okay, I won't."
+            p is Pending.Choose -> p.people.getOrNull(pick)?.let { p.then(it) } ?: "Okay, I won't."
+            else -> carryOut(p)
+        }
+    }
+
+    /** Rewrites a text that is waiting, and asks again. */
+    suspend fun change(p: Pending.Text, said: String): String =
+        readBack(p.to, draft("Rewrite this text message to ${p.to.name}: \"${p.words}\". The change they want: \"$said\"").second)
+
+    private fun carryOut(p: Pending): String = when (p) {
+        is Pending.Text -> { phone.text(p.to.number, p.words); Diag.log("text sent"); "Sent to ${p.to.name}." }
+        is Pending.Call -> { endThen { phone.call(p.to.number) }; "Calling ${p.to.name}." }
+        is Pending.Choose -> error("needs a choice")
+    }
 
     /** Deals with the reply to "Send it?". Null when the user has moved on to something else. */
     suspend fun reply(said: String): String? {
@@ -36,18 +70,13 @@ class Jobs(private val app: GlassesApp, private val ask: suspend (String, ByteAr
         val answer = Skills.yesNo(said)
         if (answer == false) { pending = null; return "Okay, I won't." }
         return when (p) {
-            is Text -> when {
-                answer == true -> {
-                    pending = null
-                    phone.text(p.to.number, p.words)
-                    Diag.log("text sent")
-                    "Sent to ${p.to.name}."
-                }
-                Skills.isEdit(said) -> readBack(p.to, draft("Rewrite this text message to ${p.to.name}: \"${p.words}\". The change they want: \"$said\"").second)
+            is Pending.Text -> when {
+                answer == true -> decide(p, yes = true)
+                Skills.isEdit(said) -> change(p, said)
                 else -> { pending = null; null }
             }
-            is Call -> { pending = null; if (answer == true) { endThen { phone.call(p.to.number) }; "Calling ${p.to.name}." } else null }
-            is Choose -> {
+            is Pending.Call -> if (answer == true) decide(p, yes = true) else { pending = null; null }
+            is Pending.Choose -> {
                 pending = null
                 Phonebook.match(said, p.people).singleOrNull()?.let { p.then(it) }
             }
@@ -61,8 +90,8 @@ class Jobs(private val app: GlassesApp, private val ask: suspend (String, ByteAr
             "best real option and end with a line LINK: and the https page where the user can finish. For something booked by phone, such as a check-up, " +
             "end with a line CALL: the phone number | the name of the place. If you don't know which place or city, ask one short question instead. Never " +
             "invent a number, time or price. Keep the spoken part to two sentences.]", null), "Finish your booking")
-        Skill.Song -> app.songs.name()
-        is Skill.Watch -> {
+        Skill.Song -> if (aloud) app.songs.name() else "Ask me that by voice, so I can listen."
+        is Skill.Watch -> if (!CallService.isRunning) "Open Kish on your phone once, then ask me again." else {
             endThen { app.watcher.lookFor(skill.what) }
             "Okay, I'll look every few seconds for up to 20 minutes and tell you. Say stop watching any time."
         }
@@ -88,7 +117,7 @@ class Jobs(private val app: GlassesApp, private val ask: suspend (String, ByteAr
 
     private fun readBack(to: Person, words: String): String {
         if (words.isBlank()) return "Sorry, I couldn't word that. Say it again?"
-        pending = Text(to, words)
+        pending = Pending.Text(to, words, aloud)
         return "To ${to.name}: \"$words\" Shall I send it?"
     }
 
@@ -106,7 +135,7 @@ class Jobs(private val app: GlassesApp, private val ask: suspend (String, ByteAr
     }
 
     private fun confirmCall(to: Person): String {
-        pending = Call(to)
+        pending = Pending.Call(to, aloud)
         return "Shall I call ${to.name}?"
     }
 
@@ -117,7 +146,7 @@ class Jobs(private val app: GlassesApp, private val ask: suspend (String, ByteAr
             found.size == 1 -> then(found[0])
             else -> {
                 val few = found.take(4)
-                pending = Choose(few, then)
+                pending = Pending.Choose(few, then, aloud)
                 "Which one: ${few.joinToString(", ") { it.name }}?"
             }
         }
@@ -126,13 +155,13 @@ class Jobs(private val app: GlassesApp, private val ask: suspend (String, ByteAr
     /** Hermes may end an answer with LINK: or CALL:. Those lines are for the phone, not for speaking. */
     fun spoken(answer: String, title: String = "Open on your phone"): String {
         val (speech, link, call) = split(answer)
-        if (link != null) phone.leaveLink(title, link)
+        if (link != null) { phone.leaveLink(title, link); this.link = link }
         var said = speech
         if (link != null) said += " It's on your phone to finish."
         if (call != null) {
             said += when {
                 Phonebook.isEmergency(call.number) -> ""
-                phone.canCall -> { pending = Call(call); " Shall I call them?" }
+                phone.canCall -> { pending = Pending.Call(call, aloud); " Shall I call them?" }
                 else -> " The number is ${call.number}."
             }
         }

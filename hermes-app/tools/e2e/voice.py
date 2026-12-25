@@ -6,6 +6,7 @@ from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import AudioStreamTrack
 
 out, results, finished = sys.argv[1], [], asyncio.Event()
+watch = "watch" in sys.argv[2:]  # the script for the watch, see watch.sh
 calls, released, asked, audio = 0, [], [], 0
 
 def check(name, ok, detail=""):
@@ -38,7 +39,7 @@ async def session(request):
     def on_channel(ch):
         replies = asyncio.Queue()
         ch.on("message", lambda m: replies.put_nowait(json.loads(m)))
-        asyncio.ensure_future((first if n == 1 else second if n == 2 else third)(ch, replies, notes))
+        asyncio.ensure_future((wrist if watch else first if n == 1 else second if n == 2 else third)(ch, replies, notes))
 
     await pc.setRemoteDescription(RTCSessionDescription(body["sdp"], "offer"))
     await pc.setLocalDescription(await pc.createAnswer())
@@ -118,6 +119,30 @@ async def third(ch, replies, notes):
         check("third call", False, repr(e))
     finished.set()
 
+async def wrist(ch, replies, notes):
+    """Talks while watch.sh presses the buttons on the watch."""
+    try:
+        await asyncio.sleep(3)
+        r = await ask(ch, replies, 1, "What's the weather today?"); check("answer is spoken during a call from the watch", r.startswith("Fake answer"), r)
+        await asyncio.sleep(20)
+        r = await ask(ch, replies, 2, "What am I looking at?"); check("photo question", len(photos) == 1, r)
+        await asyncio.sleep(20)
+        r = await ask(ch, replies, 3, "Text the landlord that rent's two days late. Be nice."); check("text is read back", "Shall I send it?" in r, r)
+        while not replies.empty(): replies.get_nowait()
+        said = ""
+        for _ in range(12):
+            try: said += json.dumps(await asyncio.wait_for(replies.get(), 10))
+            except asyncio.TimeoutError: pass
+            if "Sent to Ravi" in said: break
+        check("Send on the watch is confirmed in the glasses", "Sent to Ravi Landlord" in said, said[-90:])
+        r = await ask(ch, replies, 4, "Book the 7 am to Mumbai tomorrow"); check("booking during the call", "It's on your phone" in r, r)
+        for _ in range(90):
+            await asyncio.sleep(1)
+            if released: break
+        check("Stop on the watch ends the call", bool(released), str(released))
+    except Exception as e:
+        check("call from the watch", False, repr(e))
+
 KANNADA = "ನಮಸ್ಕಾರ ಗುರು, today weather ಚೆನ್ನಾಗಿದೆ. " * 25
 sockets, photos, attached, watched = set(), [], [], 0
 
@@ -167,6 +192,7 @@ async def main():
                     web.post("/api/auth/ws-ticket", ticket)])
     run = web.AppRunner(app); await run.setup(); await web.TCPSite(run, "0.0.0.0", 9130).start()
     print("stand-in Hermes is up", flush=True)
+    if watch: await asyncio.sleep(1500)
     try: await asyncio.wait_for(finished.wait(), 1500)
     except asyncio.TimeoutError: check("finished in time", False)
     open(out, "a").write("DONE\n")

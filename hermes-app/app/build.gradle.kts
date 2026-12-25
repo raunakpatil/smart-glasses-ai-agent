@@ -12,8 +12,8 @@ android {
         applicationId = "app.hermesglasses"
         minSdk = 34 // Meta's glasses SDK needs Android 14
         targetSdk = 35
-        versionCode = 210
-        versionName = "2.1.0"
+        versionCode = 220
+        versionName = "2.2.0"
         manifestPlaceholders["mwdat_application_id"] = "0"
         manifestPlaceholders["mwdat_client_token"] = "0"
         // Phones are arm64. The emulator checks build with -Pabi=x86_64.
@@ -36,6 +36,8 @@ android {
         jniLibs.useLegacyPackaging = true // compressed, so the download stays under GitHub's 100 MB limit
         dex.useLegacyPackaging = true
     }
+    // Shared with the watch app: what they tell each other, fonts and icons.
+    sourceSets["main"].apply { java.srcDir("../shared/java"); res.srcDir("../shared/res") }
     lint { checkReleaseBuilds = false }
     buildFeatures { compose = true }
 
@@ -58,6 +60,9 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.github.webrtc-sdk:android:125.6422.07")
+    // The watch
+    implementation("com.google.android.gms:play-services-wearable:19.0.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
     // The glasses' camera
     implementation("com.meta.wearable:mwdat-core:1.2.0")
     implementation("com.meta.wearable:mwdat-camera:1.2.0")

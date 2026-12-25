@@ -50,6 +50,9 @@ class MainActivity : ComponentActivity() {
     /** Bumped whenever something outside the app may have changed (permissions, sign-in), so the screens look again. */
     var version by mutableIntStateOf(0); private set
     var tab by mutableStateOf(Tab.Home)
+    var touches by mutableIntStateOf(0); private set
+
+    override fun onUserInteraction() { touches++ }
 
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val next = afterMic

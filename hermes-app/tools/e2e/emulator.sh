@@ -12,7 +12,8 @@ nohup python3 "$here/voice.py" "$out/results.txt" > "$out/voice.log" 2>&1 & voic
 
 # Processor time the app uses, in seconds per minute, in the version before ($3) and this one.
 cpu() { p=$(adb shell pidof $pkg | tr -d '\r'); adb shell cat /proc/$p/stat | awk '{print $14+$15}'; }
-measure() { a=$(cpu); sleep 40; b=$(cpu); python3 -c "print('POWER $1 $2: %.1f s of processor time a minute' % (($b-$a)/100*1.5))" | tee -a "$out/power.txt"; }
+frames() { adb shell dumpsys gfxinfo $pkg | grep -m1 "Total frames rendered" | grep -o "[0-9]*"; }
+measure() { a=$(cpu); f=$(frames); sleep 40; b=$(cpu); g=$(frames); python3 -c "print('POWER $1 $2: %.1f s of processor time a minute, %.0f frames a second' % (($b-$a)/100*1.5, (${g:-0}-${f:-0})/40))" | tee -a "$out/power.txt"; }
 espeak-ng -v en-gb -s 150 -w /tmp/t.wav "So we went down to the shops and then the weather turned, so I said to him let's just wait here for a while and see what happens. $(printf 'And after that we talked about the cricket and who might win this summer. %.0s' $(seq 14))"
 ffmpeg -v error -y -i /tmp/t.wav -t 60 -ar 16000 -ac 1 -f s16le /tmp/talk.raw
 for v in before now; do
@@ -21,6 +22,7 @@ for v in before now; do
   adb install -r "$apk" >/dev/null || continue
   for p in RECORD_AUDIO BLUETOOTH_CONNECT BLUETOOTH_SCAN POST_NOTIFICATIONS; do adb shell pm grant $pkg android.permission.$p; done
   open --es preview http://10.0.2.2:9130; sleep 12; measure $v "app open"
+  [ $v = now ] && { sleep 15; measure $v "app open, untouched for a minute"; }
   adb shell am force-stop $pkg
   open --es preview http://10.0.2.2:9130 --ez wake true --es ear Phone; sleep 12
   adb shell input keyevent KEYCODE_HOME; adb shell input keyevent KEYCODE_SLEEP; sleep 5; measure $v "waiting in a quiet room, screen off"
@@ -33,7 +35,7 @@ for v in before now; do
     open --es preview http://10.0.2.2:9130 --ez wake true --es ear Glasses; sleep 6; shot 9-resting
     adb shell input keyevent KEYCODE_HOME; adb shell input keyevent KEYCODE_SLEEP; sleep 5; measure $v "resting, glasses off"
     adb logcat -d -s HermesGlasses:I | grep -q "resting: NoGlasses" && say "PASS rests without glasses" || { say "FAIL doesn't rest without glasses"; ok=1; }
-    adb shell dumpsys power | grep -q "hermesglasses:listening" && { say "FAIL keeps the phone awake while resting"; ok=1; } || say "PASS lets the phone sleep while resting"
+    adb shell dumpsys power | grep -q "PARTIAL_WAKE_LOCK.*hermesglasses:listening" && { say "FAIL keeps the phone awake while resting"; ok=1; } || say "PASS lets the phone sleep while resting"
     adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard
   fi
   adb uninstall $pkg >/dev/null

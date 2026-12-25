@@ -1,5 +1,7 @@
 package app.hermesglasses.ui
 
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.layout.FlowRow
@@ -114,7 +116,11 @@ val Mode.icon: ImageVector get() = when (this) {
 @Composable
 fun KishUi(app: GlassesApp, screen: MainActivity, act: Actions) = KishTheme {
     val calm by app.energy.calm.collectAsState()
-    androidx.compose.runtime.CompositionLocalProvider(LocalCalm provides calm) {
+    val phase by Status.phase.collectAsState()
+    var untouched by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { snapshotFlow { screen.touches }.collectLatest { untouched = false; delay(60_000); untouched = true } }
+    // Stands still when the phone is warm or saving battery, and after a minute without a touch unless you're talking.
+    Moving(!calm && (!untouched || phase.inCall)) {
     val signedIn = remember(screen.version, screen.signInBusy) { app.hermes.signedIn }
     val ready by app.settings.ready.collectAsState()
     if (!signedIn || !ready) Onboarding(app, screen, act, signedIn) else KishApp(app, screen, act)
@@ -1413,7 +1419,7 @@ fun VoiceLine(status: VoiceStatus, modifier: Modifier = Modifier) {
         else -> 0.05f
     }, tween(700, easing = EaseOutSoft), label = "energy")
     val speed = if (status == VoiceStatus.Speaking) 900 else if (status == VoiceStatus.Listening) 1500 else 4200
-    val t by rememberLoop(speed, (2 * Math.PI).toFloat(), fps = if (status == VoiceStatus.Speaking || status == VoiceStatus.Listening) 40 else 24)
+    val t by rememberLoop(speed, (2 * Math.PI).toFloat())
     androidx.compose.foundation.Canvas(modifier) {
         val w = size.width
         val mid = size.height / 2

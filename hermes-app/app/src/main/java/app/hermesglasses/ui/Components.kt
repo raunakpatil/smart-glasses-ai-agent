@@ -77,7 +77,7 @@ fun GlowCard(
     val power by animateFloatAsState(if (glow == null) 0f else strength, tween(600, easing = EaseOutSoft), label = "power")
     val border by animateColorAsState(if (selected) ink.onCard else ink.line.copy(alpha = 0.6f), tween(300), label = "border")
     val phase = remember { (Math.random() * 2 * PI).toFloat() } // so neighbouring cards don't move in step
-    val loop = if (glow == null) null else rememberLoop(driftMs, (2 * PI).toFloat())
+    val loop = if (glow == null) null else rememberLoop(driftMs, (2 * PI).toFloat(), slow = true)
     val source = remember { MutableInteractionSource() }
     val haptics = rememberHaptics()
     Column(
@@ -414,7 +414,7 @@ fun Glass(
 
 /** Two soft colour blobs drifting slowly behind whatever is drawn on top: the "scene" glass sits on. */
 fun Modifier.ambientBackdrop(): Modifier = composed {
-    val t by rememberLoop(16_000, (2 * PI).toFloat())
+    val t by rememberLoop(16_000, (2 * PI).toFloat(), slow = true)
     drawBehind {
         val w = size.width
         val h = size.height

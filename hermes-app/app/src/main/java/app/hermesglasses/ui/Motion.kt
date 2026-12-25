@@ -15,7 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.State
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -81,25 +81,50 @@ fun Modifier.reveal(index: Int = LocalRevealOrder.current?.let { o -> remember {
     }
 }
 
-/** Whether decorative motion stands still because the phone is warm or saving battery. */
-val LocalCalm = compositionLocalOf { false }
-
 /**
- * A value going round from 0 to [to] every [periodMs], for slow decoration. It moves 24 times a second, or [fps], instead of at the
- * screen's own speed (120 on many phones), which looks the same for things this slow and costs a fraction of the power.
- * Read the value while drawing, not while composing, so only the drawing repeats.
+ * One clock for everything decorative on screen. Cards with a timer each would wake the screen at different moments and make it
+ * draw almost without pause; on one clock they all move in the same frame, 24 times a second (glows every other time).
  */
-@Composable
-fun rememberLoop(periodMs: Int, to: Float = 1f, fps: Int = 24): State<Float> {
-    val value = remember { mutableFloatStateOf(0f) }
-    val calm = LocalCalm.current
-    LaunchedEffect(periodMs, to, fps, calm) {
-        if (calm) return@LaunchedEffect
-        val start = withFrameMillis { it } - (value.floatValue / to * periodMs).toLong()
+class Ticks {
+    private var elapsed = 0L
+    internal val quick = mutableLongStateOf(0L)
+    internal val slow = mutableLongStateOf(0L)
+
+    suspend fun run() {
+        var last = withFrameMillis { it }
+        var odd = false
         while (true) {
-            delay(1000L / fps - 4)
-            withFrameMillis { value.floatValue = ((it - start) % periodMs) / periodMs.toFloat() * to }
+            delay(1000L / 24 - 6) // the next screen refresh after this makes it about 24 a second
+            withFrameMillis { now ->
+                elapsed += now - last
+                last = now
+                quick.longValue = elapsed
+                if (odd) slow.longValue = elapsed
+                odd = !odd
+            }
         }
     }
-    return value
+}
+
+val LocalTicks = compositionLocalOf { Ticks() }
+
+/** Runs the clock while [moving]; when it stops, everything stays where it is. */
+@Composable
+fun Moving(moving: Boolean, content: @Composable () -> Unit) {
+    val ticks = remember { Ticks() }
+    LaunchedEffect(moving) { if (moving) ticks.run() }
+    CompositionLocalProvider(LocalTicks provides ticks, content = content)
+}
+
+/**
+ * A value going round from 0 to [to] every [periodMs], for decoration. Read it while drawing, not while composing, so only the
+ * drawing repeats. [slow] is for soft glows, where twelve steps a second look the same.
+ */
+@Composable
+fun rememberLoop(periodMs: Int, to: Float = 1f, slow: Boolean = false): State<Float> {
+    val ticks = LocalTicks.current
+    return remember(ticks, periodMs, to, slow) {
+        val time = if (slow) ticks.slow else ticks.quick
+        object : State<Float> { override val value get() = (time.longValue % periodMs) / periodMs.toFloat() * to }
+    }
 }

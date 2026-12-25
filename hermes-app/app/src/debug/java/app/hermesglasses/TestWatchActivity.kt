@@ -22,6 +22,7 @@ class TestWatchActivity : Activity() {
             desk.line = line
             CoroutineScope(Dispatchers.Default).launch { desk.find() }
         }
+        intent.getStringExtra("hear")?.let { HeldMic.testAudio = java.io.File(filesDir, it).inputStream(); Diag.log("test sound: $it") }
         finish()
     }
 

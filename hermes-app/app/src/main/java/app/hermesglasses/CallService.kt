@@ -138,11 +138,13 @@ class CallService : Service() {
         route = null
     }
 
-    private fun talk(byVoice: Boolean) {
+    /** [hold]: listen on a button instead of having a conversation; true to stop when it goes quiet. */
+    private fun talk(byVoice: Boolean, hold: Boolean? = null) {
         if (call != null) return
         handsFree = byVoice
-        val c = LiveCall(this, app.hermes, app.settings, onEnded = { end -> scope.launch { ended(end) } })
+        val c = LiveCall(this, app.hermes, app.settings, button = hold != null, onEnded = { end -> scope.launch { ended(end) } })
         call = c
+        if (hold != null) c.hold(auto = hold)
         val before = waiting
         waiting = scope.launch {
             before?.cancel()
@@ -244,9 +246,20 @@ class CallService : Service() {
         fun talkFromWatch(): String? {
             val s = running ?: return "Open Kish on your phone once. After that this button works."
             if (s.onPhone) return "You're on a phone call."
-            s.talk(byVoice = true)
+            if (s.call?.isButton == true) s.call?.converse() else s.talk(byVoice = true)
             return null
         }
+        /** From the watch: listens until [releaseFromWatch], or with [auto] until it goes quiet. Null when it worked. */
+        fun holdFromWatch(auto: Boolean): String? {
+            val s = running ?: return "Open Kish on your phone once. After that this works."
+            if (s.onPhone) return "You're on a phone call."
+            s.call?.hold(auto) ?: s.talk(byVoice = true, hold = auto)
+            return null
+        }
+        fun releaseFromWatch() { running?.call?.release() }
+        val inCall get() = running?.call != null
+        val isButton get() = running?.call?.isButton == true
+        val listening get() = running?.call?.listening == true
         fun stopFromWatch() { running?.call?.hangUp() }
         /** Says it in the call that's going on, if there is one. */
         fun tell(text: String) { running?.call?.tell(text) }

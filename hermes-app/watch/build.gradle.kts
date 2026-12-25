@@ -12,8 +12,8 @@ android {
         applicationId = "app.hermesglasses" // the phone and the watch only talk to each other under the same name and signature
         minSdk = 33 // Wear OS 4, what the Galaxy Watch6 shipped with
         targetSdk = 34
-        versionCode = 220
-        versionName = "2.2.0"
+        versionCode = 230
+        versionName = "2.3.0"
     }
 
     System.getenv("HERMES_KEYSTORE")?.let { path ->

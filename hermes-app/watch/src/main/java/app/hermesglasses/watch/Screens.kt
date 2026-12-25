@@ -8,6 +8,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +20,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
@@ -29,20 +33,29 @@ import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.RemoveRedEye
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,6 +65,7 @@ import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.foundation.rememberSwipeToDismissBoxState
+import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Scaffold
 import androidx.wear.compose.material.TimeText
@@ -72,6 +86,9 @@ fun KishOnWatch(watch: MainActivity) {
     LaunchedEffect(fresh) { fresh?.let { watch.page = Page.Answer(it); Phone.seen() } } // a new answer comes to the front by itself
     LaunchedEffect(note) { if (note.isNotEmpty()) { delay(3_500); Phone.noteSeen() } }
     val page = watch.page
+    val view = LocalView.current
+    val listening = now.button && now.phase in listOf("Connecting", "Hearing", "Thinking", "Speaking")
+    DisposableEffect(listening) { view.keepScreenOn = listening; onDispose { view.keepScreenOn = false } }
     BackHandler(page != Page.Home) { watch.page = Page.Home }
     Box(Modifier.fillMaxSize().background(Ink.page)) {
         BasicSwipeToDismissBox(
@@ -117,8 +134,8 @@ private fun energy(s: WristState) = when { s.phase == "Speaking" -> 1f; s.inCall
 @Composable
 private fun Home(watch: MainActivity, s: WristState, found: Boolean, lost: Boolean) {
     val screen = LocalConfiguration.current.screenHeightDp
-    Page(top = 0, glow = if (!s.inCall) Glow.Violet else if (s.phase == "Speaking") Glow.Violet else Glow.Magenta) {
-        item { if (s.inCall) InCall(watch, s, screen) else Front(watch, s, found, lost, screen) }
+    Page(top = 0, glow = if (s.phase == "Hearing") Glow.Magenta else if (!s.inCall || s.button) Glow.Violet else if (s.phase == "Speaking") Glow.Violet else Glow.Magenta) {
+        item { if (s.inCall && !s.button) InCall(watch, s, screen) else Front(watch, s, found, lost, screen) }
         s.cards.firstOrNull()?.ask?.let { item { CardRow(watch, s.cards.first()) } }
         if (s.timers.isNotEmpty()) item { Timers(watch, s) }
         if (s.watching.isNotEmpty()) item {
@@ -132,9 +149,9 @@ private fun Home(watch: MainActivity, s: WristState, found: Boolean, lost: Boole
         items(s.cards.filter { it.ask == null }, key = { it.id }) { CardRow(watch, it) }
         if (found) item { Pill("Mode: ${s.mode}", { watch.page = Page.Modes }) }
         item {
-            Card(onClick = { watch.setTalkWhenOpened(!watch.talkOnOpen) }) {
-                Words("Talk on opening: ${if (watch.talkOnOpen) "on" else "off"}", 14.sp, Modifier.fillMaxWidth(), weight = Weight.Medium)
-                Words("For a double press of the Home key", 12.sp, Modifier.fillMaxWidth(), color = Ink.text2)
+            Card(onClick = { watch.setListenWhenOpened(!watch.listenOnOpen) }) {
+                Words("Listen on opening: ${if (watch.listenOnOpen) "on" else "off"}", 14.sp, Modifier.fillMaxWidth(), weight = Weight.Medium)
+                Words("For a knock-knock, or a double press of Home", 12.sp, Modifier.fillMaxWidth(), color = Ink.text2)
             }
         }
     }
@@ -145,25 +162,63 @@ private fun Front(watch: MainActivity, s: WristState, found: Boolean, lost: Bool
     Modifier.fillMaxWidth().height((screen - 14).dp),
     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
     val ready = found && !lost
+    val hearing = s.phase == "Hearing"
     Spacer(Modifier.height(18.dp))
-    Row { Words("Kish", 26.sp, weight = Weight.Light); Words(".", 26.sp, weight = Weight.Light, color = Ink.live) }
+    if (hearing) Words("Listening", 22.sp, weight = Weight.Light)
+    else Row { Words("Kish", 26.sp, weight = Weight.Light); Words(".", 26.sp, weight = Weight.Light, color = Ink.live) }
     Spacer(Modifier.height(10.dp))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Round(Icons.Outlined.Keyboard, "Ask quietly", { watch.type("Ask Kish") { watch.press(Act.Ask, text = it) } }, 46.dp, enabled = ready && !s.busy)
-        Round(Icons.Filled.Mic, "Talk", { watch.press(Act.Talk) }, 80.dp, light = true, enabled = ready)
+        MicButton(watch, listening = hearing && !watch.holding, enabled = ready)
         Round(Icons.Outlined.RemoveRedEye, "What am I looking at?", { watch.press(Act.Look) }, 46.dp, enabled = ready && !s.busy)
     }
     Spacer(Modifier.height(10.dp))
-    if (s.busy) VoiceLine(energy(s), Modifier.fillMaxWidth(0.6f).height(20.dp))
+    if (s.busy || s.inCall) VoiceLine(energy(s), Modifier.fillMaxWidth(0.6f).height(20.dp))
     Words(when {
         lost -> "Can't reach your phone"
         !found -> "Finding your phone"
         s.busy -> "Asking Hermes"
+        hearing -> if (watch.holding) "Let go for the answer" else "Pause or tap when done"
+        watch.holding -> "One moment"
+        s.phase == "Connecting" -> "Connecting"
+        s.phase == "Thinking" -> "Thinking"
+        s.phase == "Speaking" -> s.caption.ifEmpty { "Speaking" }.takeLast(70)
         !s.canTalk -> "Open Kish on your phone once to talk"
-        s.phase == "Waiting" -> "Tap, or say \"${s.phrase}\""
-        else -> "Tap to talk"
+        s.phase == "Waiting" -> "Hold, tap, or say \"${s.phrase}\""
+        else -> "Hold to listen, tap to talk"
     }, 13.sp, Modifier.fillMaxWidth(0.72f), color = if (lost) Ink.bad else Ink.text2, lines = 2)
-    if (ready && s.glasses.isNotEmpty() && !s.busy) Words("Glasses ${s.glasses}", 10.sp, Modifier.padding(top = 4.dp), weight = Weight.Mono, color = Ink.text2)
+    if (ready && s.glasses.isNotEmpty() && !s.busy && !s.inCall) Words("Glasses ${s.glasses}", 10.sp, Modifier.padding(top = 4.dp), weight = Weight.Mono, color = Ink.text2)
+}
+
+/** Hold: the glasses listen until you let go. Tap: a conversation. While it listens by itself, a tap says you're done. */
+@Composable
+private fun MicButton(watch: MainActivity, listening: Boolean, enabled: Boolean) {
+    val done by rememberUpdatedState(listening)
+    val size by animateFloatAsState(if (watch.holding) 88f else 80f, tween(160), label = "mic")
+    Box(Modifier.size(88.dp).semantics { contentDescription = "Talk"; role = Role.Button }.pointerInput(enabled) {
+        if (!enabled) return@pointerInput
+        awaitEachGesture {
+            awaitFirstDown().consume()
+            var up = false
+            withTimeoutOrNull(320) { up = awaitUp() }
+            if (up) { watch.press(if (done) Act.Listen else Act.Talk); return@awaitEachGesture }
+            watch.hold(true)
+            try { awaitUp() } finally { watch.hold(false) }
+        }
+    }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(size.dp).clip(CircleShape).background(if (watch.holding || listening) Ink.live else Ink.text.copy(alpha = if (enabled) 1f else 0.35f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.Mic, contentDescription = null, tint = Ink.dark, modifier = Modifier.size(36.dp))
+        }
+    }
+}
+
+/** Waits for the finger to lift. Every move belongs to the button meanwhile, so a small slip doesn't scroll the page and end it. */
+private suspend fun AwaitPointerEventScope.awaitUp(): Boolean {
+    while (true) {
+        val e = awaitPointerEvent()
+        e.changes.forEach { it.consume() }
+        if (e.changes.none { it.pressed }) return true
+    }
 }
 
 @Composable
@@ -221,7 +276,7 @@ private fun Answer(watch: MainActivity, s: WristState, c: WristCard?) {
             if (s.busy) item { Words("Asking Hermes", 13.sp, color = Ink.text2) }
             else item { Pill("Ask more", { watch.type("Ask Kish") { watch.press(Act.Ask, text = it) } }, icon = Icons.Outlined.Keyboard) }
             item {
-                if (s.inCall) Pill("Stop talking", { watch.press(Act.Stop) }, icon = Icons.Filled.Stop)
+                if (s.inCall && !s.button) Pill("Stop talking", { watch.press(Act.Stop) }, icon = Icons.Filled.Stop)
                 else Pill("Talk", { watch.press(Act.Talk); watch.page = Page.Home }, icon = Icons.Filled.Mic)
             }
         }

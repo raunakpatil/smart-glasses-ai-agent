@@ -12,8 +12,8 @@ android {
         applicationId = "app.hermesglasses"
         minSdk = 34 // Meta's glasses SDK needs Android 14
         targetSdk = 35
-        versionCode = 220
-        versionName = "2.2.0"
+        versionCode = 230
+        versionName = "2.3.0"
         manifestPlaceholders["mwdat_application_id"] = "0"
         manifestPlaceholders["mwdat_client_token"] = "0"
         // Phones are arm64. The emulator checks build with -Pabi=x86_64.
@@ -70,6 +70,8 @@ dependencies {
     // The wake phrase, offline
     implementation("com.alphacephei:vosk-android:0.3.75@aar")
     implementation("net.java.dev.jna:jna:5.13.0@aar")
+    // Naming everyday sounds, offline
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
     // The phone's own certificate for the TV remote
     implementation("org.bouncycastle:bcpkix-jdk18on:1.78.1")
     testImplementation("junit:junit:4.13.2")

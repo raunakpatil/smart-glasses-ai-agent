@@ -7,7 +7,7 @@ from aiortc.mediastreams import AudioStreamTrack
 
 out, results, finished = sys.argv[1], [], asyncio.Event()
 watch = "watch" in sys.argv[2:]  # the script for the watch, see watch.sh
-calls, released, asked, audio = 0, [], [], 0
+calls, released, asked, audio, loud = 0, [], [], 0, []
 
 def check(name, ok, detail=""):
     results.append(ok)
@@ -19,8 +19,9 @@ async def hear(track):
     global audio
     try:
         while True:
-            await track.recv()
+            f = await track.recv()
             audio += 1
+            if watch and abs(f.to_ndarray().astype("int32")).max() > 1500: loud.append(time.time())
     except Exception:
         pass
 
@@ -39,7 +40,7 @@ async def session(request):
     def on_channel(ch):
         replies = asyncio.Queue()
         ch.on("message", lambda m: replies.put_nowait(json.loads(m)))
-        asyncio.ensure_future((wrist if watch else first if n == 1 else second if n == 2 else third)(ch, replies, notes))
+        asyncio.ensure_future(((wrist if n == 1 else held) if watch else first if n == 1 else second if n == 2 else third)(ch, replies, notes))
 
     await pc.setRemoteDescription(RTCSessionDescription(body["sdp"], "offer"))
     await pc.setLocalDescription(await pc.createAnswer())
@@ -142,6 +143,44 @@ async def wrist(ch, replies, notes):
         check("Stop on the watch ends the call", bool(released), str(released))
     except Exception as e:
         check("call from the watch", False, repr(e))
+
+def replied(replies):
+    said, to = "", None
+    while not replies.empty():
+        m = replies.get_nowait()
+        if m.get("channel") == "speakable": said += m["content"][0]["text"]; to = m.get("delegation_item_id")
+    return said, to
+
+async def held(ch, replies, notes):
+    """The microphone button is held on the watch: listen, stay silent, answer after letting go. Then a sound without words."""
+    try:
+        check("button mode is explained to the voice", "BUTTON MODE" in notes)
+        loud.clear()
+        for _ in range(300):
+            await asyncio.sleep(0.1)
+            if len(loud) > 20: break
+        check("words said while holding reach the voice", len(loud) > 20, f"{len(loud)} loud frames")
+        heard(ch, "What time does")
+        ch.send(json.dumps({"type": "delegation.created", "item": {"type": "delegation", "target": "client", "id": "h1"}}))
+        ch.send(json.dumps({"type": "output_transcript.added", "item": {"text": "Hmm"}}))
+        await asyncio.sleep(1.5)
+        heard(ch, " the shop close?")
+        check("nothing is answered while holding", replied(replies)[0] == "")
+        for _ in range(200):
+            await asyncio.sleep(0.1)
+            said, to = replied(replies)
+            if said: break
+        check("answers after letting go", said.startswith("Fake answer") and to == "h1" and "What time does the shop close?" in asked[-1] and "listen button" in asked[-1], f"{said} {to}")
+        await asyncio.sleep(1.5); loud.clear(); await asyncio.sleep(2)
+        check("the line hears nothing between questions", len(loud) == 0, f"{len(loud)} loud frames")
+        open(out, "a").write("HELD\n")
+        for _ in range(600):
+            await asyncio.sleep(0.1)
+            said, to = replied(replies)
+            if said: break
+        check("names a sound without words", said.startswith("Fake answer") and "No words were heard" in asked[-1] and "iren" in asked[-1], asked[-1][-420:-150])
+    except Exception as e:
+        check("held call", False, repr(e))
 
 KANNADA = "ನಮಸ್ಕಾರ ಗುರು, today weather ಚೆನ್ನಾಗಿದೆ. " * 25
 sockets, photos, attached, watched = set(), [], [], 0

@@ -10,6 +10,7 @@ image="system-images;android-34;android-wear;x86_64"
 tools="$ANDROID_HOME/cmdline-tools/latest/bin"
 yes | "$tools/sdkmanager" --install "$image" >/dev/null 2>&1 || say "FAIL no watch image"
 echo no | "$tools/avdmanager" create avd -n watch -k "$image" -d wearos_large_round --force >/dev/null 2>&1 || "$tools/avdmanager" list device -c
+printf "hw.gyroscope=yes\nhw.accelerometer=yes\n" >> ~/.android/avd/watch.avd/config.ini
 nohup "$ANDROID_HOME/emulator/emulator" -avd watch -port 5560 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 2048 > "$out/watch-emulator.log" 2>&1 &
 for _ in $(seq 150); do [ "$($W shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
 [ "$($W shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && pass "watch started" || { fail "the watch didn't start"; tail -20 "$out/watch-emulator.log"; }
@@ -34,6 +35,10 @@ adb -s emulator-5554 forward tcp:8796 tcp:8796
 logs() { $P logcat -d -s HermesGlasses:I; }
 waitlog() { for _ in $(seq "$2"); do logs | grep -q "$1" && return 0; sleep 1; done; return 1; }
 $P shell input keyevent KEYCODE_HOME; $P shell am start -W -n $pkg/.MainActivity >/dev/null; waitlog "phase: Ready" 20 && pass "phone stays ready for the watch" || fail "phone not ready for the watch"
+espeak-ng -v en-gb -s 150 -w /tmp/a.wav "What time does the shop close today, and is it open tomorrow as well"; ffmpeg -v error -y -i /tmp/a.wav -ar 16000 -ac 1 -f s16le /tmp/words.raw
+ffmpeg -v error -y -f lavfi -i "aevalsrc=0.5*sin(2*PI*(900*t-400*cos(2*PI*0.4*t)/(2*PI*0.4))):s=16000:d=6" -ac 1 -f s16le /tmp/siren.raw
+for f in words.raw siren.raw; do $P push /tmp/$f /data/local/tmp/ >/dev/null; $P shell "run-as $pkg cp /data/local/tmp/$f files/"; done
+sound() { $P shell input keyevent KEYCODE_WAKEUP; $P shell wm dismiss-keyguard; $P shell am start -n $pkg/.TestWatchActivity --es hear $1 >/dev/null; sleep 2; $P shell input keyevent KEYCODE_HOME; $P shell input keyevent KEYCODE_SLEEP; sleep 1; }
 $P shell input keyevent KEYCODE_HOME; $P shell input keyevent KEYCODE_SLEEP; sleep 5
 $P shell dumpsys power | grep -q "PARTIAL_WAKE_LOCK.*hermesglasses" && fail "keeps the phone awake while ready" || pass "the phone sleeps while ready"
 
@@ -64,6 +69,29 @@ tap Send; sleep 3; shot 6-sent
 $P shell content query --uri content://sms/sent --projection address:body | grep -q "5551234.*rent will be two days late" && pass "Send on the watch sends the text" || fail "text not sent"
 sees "Open on phone" "a booking can be opened from the wrist" 40; shot 7-booking
 tap "Stop talking"; for _ in $(seq 30); do grep -q "Stop on the watch ends" "$out/results.txt" && break; sleep 1; done
+sleep 4; waitlog "phase: Ready" 5; $W shell input keyevent KEYCODE_BACK; sleep 1; top
+sound words.raw
+xy=$(at Talk); $W shell input swipe $xy $xy 9000 & sleep 4; shot 15-holding; wait %% 2>/dev/null || sleep 6
+for _ in $(seq 40); do grep -q "^HELD" "$out/results.txt" && break; sleep 1; done; shot 16-held-answer
+sees "What time does the shop close" "the answer after holding is on the wrist" 10
+$W shell input keyevent KEYCODE_BACK; sleep 1; sound siren.raw
+python3 - <<'P' && waitlog "watch button: Listen" 8 && pass "two shakes start listening" || fail "shaking does nothing"
+import os, socket, time
+s = socket.create_connection(("127.0.0.1", 5560)); time.sleep(0.5); s.recv(9999)
+p = os.path.expanduser("~/.emulator_console_auth_token")
+s.sendall(("auth " + open(p).read().strip() + "\n").encode()); time.sleep(0.5)
+s.sendall(b"sensor status\n"); time.sleep(0.5); print([l for l in s.recv(9999).decode().splitlines() if "gyro" in l])
+for i in range(8): s.sendall(f"sensor set gyroscope {9 if i % 2 else -9}:0:0\n".encode()); time.sleep(0.14)
+s.sendall(b"sensor set gyroscope 0:0:0\n"); time.sleep(0.3); print(s.recv(9999)[-60:])
+P
+sleep 3; shot 17-listening
+for _ in $(seq 45); do grep -q "names a sound" "$out/results.txt" && break; sleep 1; done; shot 18-sound
+sees "What was that sound?" "the sound is named on the wrist" 10
+$W shell input keyevent KEYCODE_HOME; sleep 30; waitlog "phase: Ready" 5
+before=$(logs | grep -c "watch button: Listen")
+$W shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $pkg/$pkg.watch.MainActivity >/dev/null; sleep 4; shot 19-opened
+[ "$(logs | grep -c "watch button: Listen")" -gt "$before" ] && pass "opening Kish with a knock-knock starts listening" || fail "opening doesn't listen"
+sleep 14; shot 20-nothing-heard
 quiet() { $W shell "am start -n $pkg/$pkg.watch.TestPhoneActivity --es ask '$1'" >/dev/null; }
 quiet "ಕನ್ನಡ dalli helu"; sees "ನಮಸ್ಕಾರ" "a quiet question is answered in Kannada" 30; shot 8-kannada
 quiet "Call Ravi"; sees "Call Ravi Landlord?" "a call waits for a yes" 20; shot 9-call-ravi; tap Cancel; sleep 2; shot 9b-cancelled

@@ -38,6 +38,12 @@ jobs:
           curl -fsSLo /tmp/model.zip "https://alphacephei.com/vosk/models/$MODEL.zip"
           echo "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498  /tmp/model.zip" | sha256sum -c
           mkdir -p assets && unzip -q /tmp/model.zip -d /tmp && mv "/tmp/$MODEL" assets/wake-model
+      - name: Sound names model
+        working-directory: hermes-app/app/src/main
+        run: |
+          curl -fsSLo assets/sounds.tflite https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite
+          sha256sum assets/sounds.tflite; ls -l assets
+          unzip -p assets/sounds.tflite yamnet_label_list.txt > assets/sounds.txt; wc -l assets/sounds.txt; grep -n "Siren\|^Silence" assets/sounds.txt
       - name: Start a real Hermes to test against
         run: |
           git clone -q --depth 1 -b v1.1.0 https://github.com/NousResearch/hermes-agent /tmp/hermes
@@ -155,7 +161,7 @@ jobs:
         with: { name: apks, path: apks }
       - run: |
           pip install -q aiohttp aiortc
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2

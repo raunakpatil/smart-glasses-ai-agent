@@ -26,6 +26,7 @@ class GlassesApp : Application() {
     val tv by lazy { TvRemote(this) }
     val glasses by lazy { GlassesMonitor(this) }
     val energy by lazy { Energy(this) }
+    val sounds by lazy { Sounds(this) }
     val desk by lazy { WatchDesk(this) }
     /** What is waiting for the user's yes, whoever asked for it. */
     @Volatile var pending: Pending? = null

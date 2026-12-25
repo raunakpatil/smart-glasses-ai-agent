@@ -10,6 +10,7 @@ import app.hermesglasses.wrist.WristAsk
 import app.hermesglasses.wrist.WristCard
 import app.hermesglasses.wrist.WristDo
 import app.hermesglasses.wrist.WristDo.Act
+import app.hermesglasses.wrist.WristDo.Companion.OPENED
 import app.hermesglasses.wrist.WristState
 import app.hermesglasses.wrist.WristTimer
 import com.google.android.gms.wearable.CapabilityClient
@@ -117,6 +118,9 @@ class WatchDesk(private val app: GlassesApp) {
     /** Something the user should know now: a timer, or what Kish was watching for. */
     fun alert(title: String, text: String) = add(WristCard(UUID.randomUUID().toString(), System.currentTimeMillis(), title, text, alert = true), null, null, loud = true)
 
+    /** A short remark on the watch, not worth a card. */
+    fun tell(text: String) { scope.launch { note = text; push() } }
+
     /** Whether the watch reacts, for the button on the phone. */
     suspend fun test(): Boolean {
         find()
@@ -154,7 +158,7 @@ class WatchDesk(private val app: GlassesApp) {
         val phase = Status.phase.value
         val open = app.pending?.takeIf { it.isOpen }?.id
         return WristState(
-            phase = phase.name, inCall = phase.inCall, canTalk = CallService.isRunning, busy = busy.value > 0, handsFree = app.settings.wake.value,
+            phase = phase.name, inCall = phase.inCall, button = CallService.isButton, canTalk = CallService.isRunning, busy = busy.value > 0, handsFree = app.settings.wake.value,
             phrase = app.settings.phrase.value.label, mode = app.settings.mode.value.label, modes = Mode.entries.map { it.label },
             glasses = app.glasses.name.value?.let { _ -> Battery.glasses(app)?.second?.takeIf { it >= 0 }?.let { "$it%" } ?: "On" } ?: "",
             watching = app.watcher.doing.value.orEmpty(),
@@ -199,6 +203,11 @@ class WatchDesk(private val app: GlassesApp) {
             Act.Hello -> { follow(); push(); return }
             Act.Bye -> { live?.cancel(); return }
             Act.Talk -> note = CallService.talkFromWatch().orEmpty()
+            Act.Hold -> note = CallService.holdFromWatch(auto = false).orEmpty()
+            Act.Release -> CallService.releaseFromWatch()
+            // A knock-knock opens Kish and starts listening; a shake starts or stops it. Opening Kish during a call changes nothing.
+            Act.Listen -> if (CallService.listening) { if (it.text != OPENED) CallService.releaseFromWatch() }
+                else if (it.text != OPENED || !CallService.inCall || CallService.isButton) note = CallService.holdFromWatch(auto = true).orEmpty()
             Act.Stop -> CallService.stopFromWatch()
             Act.Ask -> answer(it.text)
             Act.Look -> answer("What am I looking at?", Skill.Look)
@@ -287,7 +296,8 @@ class WatchListener : WearableListenerService() {
     override fun onMessageReceived(m: MessageEvent) {
         val desk = (application as GlassesApp).desk
         // Without the service nothing else keeps the app alive, so stay in here until the answer is out.
-        if (CallService.isRunning) CoroutineScope(Dispatchers.Default).launch { desk.receive(m.path, m.data) }
+        if (CallService.isRunning) CoroutineScope(Dispatchers.Main).launch { // in the order they were pressed
+            desk.receive(m.path, m.data) }
         else kotlinx.coroutines.runBlocking { withTimeoutOrNull(100_000) { desk.receive(m.path, m.data) } }
     }
 }

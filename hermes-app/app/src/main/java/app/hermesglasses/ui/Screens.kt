@@ -97,7 +97,7 @@ val Phase.voice get() = when (this) {
     Phase.Off, Phase.Ready, Phase.Ending -> VoiceStatus.Off
     Phase.Preparing, Phase.Connecting -> VoiceStatus.Starting
     Phase.Waiting, Phase.Watching, Phase.Resting -> VoiceStatus.Waiting
-    Phase.Talking, Phase.Thinking -> VoiceStatus.Listening
+    Phase.Hearing, Phase.Talking, Phase.Thinking -> VoiceStatus.Listening
     Phase.Speaking -> VoiceStatus.Speaking
 }
 
@@ -556,6 +556,7 @@ fun HomeScreen(
                     VoiceStatus.Waiting -> resting?.label?.takeIf { phase == Phase.Resting } ?: "Kish wakes when you say its name"
                     VoiceStatus.Listening -> when {
                         phase == Phase.Thinking -> "Asking Hermes"
+                        phase == Phase.Hearing -> "Let go on the watch, or pause, for the answer"
                         glassesName != null -> "Through your glasses"
                         else -> "Through the phone"
                     }

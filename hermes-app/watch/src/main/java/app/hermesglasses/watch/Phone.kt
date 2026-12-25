@@ -17,12 +17,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Kish on the phone, as the watch knows it. Kept in memory only. */
 object Phone {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val inOrder = Mutex()
     private val _state = MutableStateFlow<WristState?>(null)
     private val _photos = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
     private val _lost = MutableStateFlow(false)
@@ -43,7 +46,8 @@ object Phone {
     fun press(context: Context, act: WristDo.Act, id: String = "", text: String = "") {
         val app = context.applicationContext
         scope.launch {
-            val sent = send(app, WristDo(act, id, text).toJson().toByteArray())
+            // One after the other: letting go must never overtake pressing.
+            val sent = inOrder.withLock { send(app, WristDo(act, id, text).toJson().toByteArray()) }
             if (act != WristDo.Act.Bye) _lost.value = !sent
         }
     }

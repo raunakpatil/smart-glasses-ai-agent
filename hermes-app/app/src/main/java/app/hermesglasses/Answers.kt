@@ -26,7 +26,8 @@ class Answers(private val app: GlassesApp, private val aloud: Boolean, private v
     /** The reply to "Send it?", or null when nothing was waiting for one. */
     suspend fun confirm(said: String): String? = jobs.reply(said)?.also { app.desk.show(said, it) }
 
-    suspend fun reply(question: String, skill: Skill?): String {
+    /** [note]: for Hermes only, about how the question was heard. */
+    suspend fun reply(question: String, skill: Skill?, note: String = ""): String {
         photo = null
         val text = when (skill) {
             Skill.Goodbye -> return "Bye!"
@@ -36,7 +37,7 @@ class Answers(private val app: GlassesApp, private val aloud: Boolean, private v
             is Skill.Play -> PhoneActions(app).play(skill.what) ?: "Here's ${skill.what}."
             is Skill.Navigate -> PhoneActions(app).navigate(skill.place) ?: "Opening directions to ${skill.place}."
             is Skill.Tv -> TvActions(app.tv, settings).run(skill)
-            null -> jobs.spoken(ask(question, null))
+            null -> jobs.spoken(ask(question + note, null))
             else -> try {
                 if (skill == Skill.Look) look(question) else jobs.run(skill, question)
             } catch (e: CancellationException) {

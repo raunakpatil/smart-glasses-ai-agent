@@ -34,6 +34,7 @@ object Alerts {
         nm.createNotificationChannel(NotificationChannel(SOFT, "Answers you're hearing", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CALL, "Talking to Kish", NotificationManager.IMPORTANCE_LOW))
         if (now.inCall != before?.inCall) if (now.inCall) nm.notify(ONGOING, ongoing(context)) else nm.cancel(ONGOING)
+        if (Phone.onScreen && now.phase == "Hearing" && before?.phase != "Hearing") buzz(context, strong = true) // the microphone is open: speak now
         val card = now.cards.firstOrNull { it.id == now.fresh }
         when {
             card != null && Phone.onScreen -> buzz(context, strong = now.loud)

@@ -30,6 +30,8 @@ data class WristTimer(val at: Long, val label: String)
 data class WristState(
     val phase: String = "Off",
     val inCall: Boolean = false,
+    /** The call only listens while a button is held, or until it goes quiet. */
+    val button: Boolean = false,
     /** Whether the talk button can work right now. */
     val canTalk: Boolean = false,
     val busy: Boolean = false,
@@ -49,7 +51,7 @@ data class WristState(
     val fresh: String = "",
     val loud: Boolean = false,
 ) {
-    fun toJson(): String = JSONObject().put("phase", phase).put("inCall", inCall).put("canTalk", canTalk).put("busy", busy).put("handsFree", handsFree)
+    fun toJson(): String = JSONObject().put("phase", phase).put("inCall", inCall).put("button", button).put("canTalk", canTalk).put("busy", busy).put("handsFree", handsFree)
         .put("phrase", phrase).put("mode", mode).put("modes", JSONArray(modes)).put("glasses", glasses).put("watching", watching)
         .put("caption", caption).put("note", note).put("fresh", fresh).put("loud", loud)
         .put("timers", JSONArray(timers.map { JSONObject().put("at", it.at).put("label", it.label) }))
@@ -74,7 +76,7 @@ data class WristState(
         fun fromJson(text: String): WristState {
             val o = JSONObject(text)
             return WristState(
-                phase = o.optString("phase"), inCall = o.optBoolean("inCall"), canTalk = o.optBoolean("canTalk"), busy = o.optBoolean("busy"),
+                phase = o.optString("phase"), inCall = o.optBoolean("inCall"), button = o.optBoolean("button"), canTalk = o.optBoolean("canTalk"), busy = o.optBoolean("busy"),
                 handsFree = o.optBoolean("handsFree"), phrase = o.optString("phrase"), mode = o.optString("mode"), modes = strings(o.optJSONArray("modes")),
                 glasses = o.optString("glasses"), watching = o.optString("watching"), caption = o.optString("caption"), note = o.optString("note"),
                 timers = objects(o.optJSONArray("timers")).map { WristTimer(it.getLong("at"), it.optString("label")) },
@@ -96,11 +98,14 @@ data class WristState(
 /** A button on the watch. */
 data class WristDo(val act: Act, val id: String = "", val text: String = "") {
     /** [Hello] is sent while Kish is on the watch's screen, [Bye] when it leaves: in between the phone sends every change. */
-    enum class Act { Hello, Bye, Talk, Stop, Ask, Look, Yes, No, Pick, Change, Open, Mode, CancelTimers, StopWatching }
+    enum class Act { Hello, Bye, Talk, Hold, Release, Listen, Stop, Ask, Look, Yes, No, Pick, Change, Open, Mode, CancelTimers, StopWatching }
 
     fun toJson(): String = JSONObject().put("act", act.name).put("id", id).put("text", text).toString()
 
     companion object {
+        /** With [Act.Listen]: Kish was just opened, rather than asked again. */
+        const val OPENED = "opened"
+
         fun fromJson(text: String): WristDo? = runCatching {
             val o = JSONObject(text)
             WristDo(Act.valueOf(o.getString("act")), o.optString("id"), o.optString("text"))

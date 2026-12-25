@@ -58,6 +58,12 @@ object Wire {
             }.toString()
         }
 
+    /** Closes a [delegation] without anything being said aloud. */
+    fun quietly(protocol: String, delegation: String, text: String, eventId: String): List<String> = listOf(
+        if (protocol == FRAMELESS) JSONObject().put("event_id", eventId).put("type", "delegation.context.append").put("channel", "commentary")
+            .put("content", JSONArray().put(JSONObject().put("type", "input_text").put("text", text))).put("delegation_item_id", delegation).toString()
+        else JSONObject().put("event_id", eventId).put("type", "session.thinking.append").put("content", text).put("delegation_id", delegation).toString())
+
     fun close(): String = JSONObject().put("type", "session.close").toString()
 
     /** Splits on whole characters into pieces of at most [limit] UTF-8 bytes (Kannada is 3 bytes a letter). */

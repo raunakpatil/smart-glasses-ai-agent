@@ -82,9 +82,9 @@ class Settings(context: Context, private val secure: Store) {
         enumValues<T>().firstOrNull { it.name == prefs.getString(name, null) } ?: otherwise
 }
 
-/** [Ready]: not listening, but there for the watch's talk button. */
+/** [Ready]: not listening, but there for the watch's talk button. [Hearing]: listening while a button is held. */
 enum class Phase {
-    Off, Ready, Preparing, Waiting, Resting, Watching, Connecting, Talking, Speaking, Thinking, Ending;
+    Off, Ready, Preparing, Waiting, Resting, Watching, Connecting, Hearing, Talking, Speaking, Thinking, Ending;
     val inCall get() = this !in listOf(Off, Ready, Preparing, Waiting, Resting, Watching)
 }
 

@@ -48,6 +48,8 @@ class LiveCall(
     private val context: Context,
     private val hermes: HermesClient,
     private val settings: Settings,
+    /** Listens only while a button on the watch is held (or until it goes quiet), and answers after that. */
+    private val button: Boolean,
     private val onEnded: (End) -> Unit,
 ) {
     /** Why the call is over. [again]: open a new one straight away (the mode changed). [problem]: what to tell the user. */
@@ -74,7 +76,8 @@ class LiveCall(
     private val unasked = StringBuilder() // what the user said since the last question went to Hermes
     private val recent = StringBuilder()  // the last few minutes, so Hermes understands "that one"
     private var speaker = ""
-    private val answers = Answers(context.applicationContext as GlassesApp, aloud = true, { recent.toString() }, ::endThen)
+    private val app = context.applicationContext as GlassesApp
+    private val answers = Answers(app, aloud = true, { recent.toString() }, ::endThen)
     private val asking = Mutex() // one question at a time, in order
     private var working = 0
     private var quietAt = 0L // when the last speech will have finished playing
@@ -84,9 +87,19 @@ class LiveCall(
     private var connecting: Job? = null
     private val connected = CompletableDeferred<Unit>()
 
+    // Button mode, or a button held during a conversation. While [held], the voice is silent and nothing is answered yet.
+    private val mic = HeldMic(onQuiet = { release() }).also { it.conversation = !button }
+    private var held = false
+    private var handed: String? = null
+    private var heldAnsweredAt = -10_000L
+    private var voice: org.webrtc.AudioTrack? = null
+    val listening get() = mic.holding
+    val isButton get() = button
+
     fun start() {
         if (ended.get()) return // hung up before it began
-        Status.phase(Phase.Connecting)
+        if (Status.phase.value != Phase.Hearing) Status.phase(Phase.Connecting)
+        if (button) scope.launch { recordEarly() }
         connecting = scope.launch {
             try {
                 connect()
@@ -99,8 +112,7 @@ class LiveCall(
                 end(End(problem = why))
                 return@launch
             }
-            Status.phase(Phase.Talking)
-            Chime.ready()
+            if (button) settle() else { Status.phase(Phase.Talking); Chime.ready() }
             quietAt = now()
             scope.launch { hangUpWhenQuiet() }
         }
@@ -111,6 +123,7 @@ class LiveCall(
         while (!ended.get()) {
             delay(500)
             settle()
+            if (held) quietAt = now()
             if (working == 0 && now() - quietAt > QUIET_MS) {
                 log("Quiet for a while, so the call ended.")
                 end()
@@ -120,7 +133,9 @@ class LiveCall(
 
     /** Shows what's going on right now: speaking, working or listening. */
     private fun settle() {
-        if (ended.get() || !connected.isCompleted) return
+        if (ended.get()) return
+        if (held) { Status.phase(if (mic.holding) Phase.Hearing else Phase.Thinking); return }
+        if (!connected.isCompleted) return
         Status.phase(if (speaker == "Assistant" && quietAt > now()) Phase.Speaking else if (working > 0) Phase.Thinking else Phase.Talking)
     }
 
@@ -135,7 +150,8 @@ class LiveCall(
             PeerConnectionFactory.InitializationOptions.builder(context.applicationContext).createInitializationOptions()
         )
         val adm = JavaAudioDeviceModule.builder(context.applicationContext)
-            .setUseHardwareAcousticEchoCanceler(true).setUseHardwareNoiseSuppressor(true).createAudioDeviceModule()
+            .setUseHardwareAcousticEchoCanceler(true).setUseHardwareNoiseSuppressor(true)
+            .setAudioBufferCallback { buffer, _, _, sampleRate, bytes, at -> mic.pass(buffer, bytes, sampleRate); at }.createAudioDeviceModule()
         module = adm
         val f = PeerConnectionFactory.builder().setAudioDeviceModule(adm).createPeerConnectionFactory()
         factory = f
@@ -164,7 +180,10 @@ class LiveCall(
             override fun onRemoveStream(s: MediaStream) = Unit
             override fun onDataChannel(c: DataChannel) = Unit
             override fun onRenegotiationNeeded() = Unit
-            override fun onAddTrack(r: RtpReceiver, s: Array<out MediaStream>) = Unit
+            override fun onAddTrack(r: RtpReceiver, s: Array<out MediaStream>) {
+                val track = r.track() as? org.webrtc.AudioTrack ?: return
+                scope.launch { voice = track; if (held) track.setVolume(0.0) }
+            }
         }) ?: throw HermesError("This phone couldn't open a call.")
         peer = pc
 
@@ -192,7 +211,7 @@ class LiveCall(
 
         // Finished even if the user hangs up now: only the answer says which call to release.
         val answer = withContext(NonCancellable) {
-            hermes.openVoiceCall(pc.localDescription.description, Briefing.voice(settings)).also { a ->
+            hermes.openVoiceCall(pc.localDescription.description, Briefing.voice(settings, button)).also { a ->
                 releaseId = a.optString("release_id").takeIf { it.isNotEmpty() && it != "null" }
             }
         }
@@ -207,7 +226,7 @@ class LiveCall(
     }
 
     private fun greet() {
-        if (greeted || greeting.isEmpty() || protocol.isEmpty()) return
+        if (button || greeted || greeting.isEmpty() || protocol.isEmpty()) return
         greeted = true
         say(null, greeting)
     }
@@ -215,23 +234,28 @@ class LiveCall(
     private fun handle(e: Wire.Event) {
         when (e) {
             is Wire.Event.UserSaid -> {
-                if (speaker != "User") utterance.clear()
+                if (speaker != "User" && !held) utterance.clear()
                 utterance.append(e.text)
                 unasked.append(e.text)
                 note("User", e.text)
                 Status.heard(Who.You, e.text)
                 quietAt = now()
                 settle()
-                listenForGoodbye()
+                if (!button && !held) listenForGoodbye()
             }
-            is Wire.Event.VoiceSaid -> {
+            is Wire.Event.VoiceSaid -> if (!held) { // while listening it is silent, whatever it says
                 note("Assistant", e.text)
                 Status.heard(Who.Hermes, e.text)
                 // The words arrive before they're spoken, at roughly 14 letters a second.
                 quietAt = maxOf(now(), quietAt) + e.text.length * 70L
                 settle()
             }
-            is Wire.Event.Delegation -> scope.launch { answer(e.id) }
+            is Wire.Event.Delegation -> when {
+                held -> handed = e.id
+                // Handed over late, after the answer was already given.
+                button && now() - heldAnsweredAt < 10_000 -> Wire.quietly(protocol, e.id, "Already answered.", "say_${events.incrementAndGet()}").forEach(::send)
+                else -> scope.launch { answer(e.id) }
+            }
             is Wire.Event.Error -> if (e.code != "context_injection_incomplete") log("Voice: ${e.message.ifEmpty { e.code }}")
             is Wire.Event.Closed -> { log("Call ended (${e.reason})."); end(End(problem = if (connected.isCompleted) null else "The voice closed the call.")) }
             Wire.Event.Started -> greet()
@@ -297,11 +321,120 @@ class LiveCall(
         }
     }
 
+    // ---------- hold to listen ----------
+
+    /** Starts listening. [auto]: until it goes quiet, for when nothing is held. */
+    fun hold(auto: Boolean) {
+        mic.hold(auto) // at once: the first words shouldn't wait for anything
+        scope.launch {
+            if (ended.get()) return@launch
+            held = true
+            handed = null
+            utterance.clear()
+            unasked.clear()
+            goodbye?.cancel()
+            voice?.setVolume(0.0)
+            quietAt = now()
+            if (mic.lineOpen || !button) { settle(); Chime.heard() }
+        }
+    }
+
+    /** Let go: answer what was heard. */
+    fun release() {
+        if (!mic.holding) return
+        mic.release()
+        scope.launch { if (held && !ended.get()) finish() }
+    }
+
+    /** The line takes a few seconds to open. Until then the sound is recorded here, so nothing said meanwhile is lost. */
+    @android.annotation.SuppressLint("MissingPermission") // the service only starts once the microphone is allowed
+    private suspend fun recordEarly() {
+        audio.start()
+        val manager = context.getSystemService(AudioManager::class.java)
+        if (findGlasses(manager.availableCommunicationDevices) != null) delay(1_200) // Bluetooth brings the glasses' microphone up
+        if (mic.lineOpen || ended.get()) return
+        withContext(Dispatchers.IO) {
+            val rate = manager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48_000
+            val format = android.media.AudioFormat.ENCODING_PCM_16BIT
+            val mono = android.media.AudioFormat.CHANNEL_IN_MONO
+            val size = maxOf(android.media.AudioRecord.getMinBufferSize(rate, mono, format), rate / 5)
+            val r = android.media.AudioRecord(android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, mono, format, size)
+            try {
+                r.startRecording()
+                scope.launch { if (mic.holding) { settle(); Chime.heard() } }
+                while (!mic.lineOpen && !ended.get()) {
+                    val frame = ShortArray(rate / 100)
+                    if (r.read(frame, 0, frame.size) < frame.size) break
+                    mic.early(frame, rate)
+                }
+            } catch (e: IllegalStateException) {
+                Diag.log("early microphone: ${e.message}")
+            } finally {
+                runCatching { r.stop() }
+                r.release()
+            }
+        }
+    }
+
+    private suspend fun finish() {
+        working++
+        try {
+            settle()
+            connected.await()
+            while (!mic.drained) delay(50)
+            // The words arrive a little after the sound. Wait for the voice to hand them over, or for them to stop coming.
+            var length = -1
+            var steady = 0
+            var waited = 0
+            while (handed == null && waited < 4_000 && !(utterance.isNotBlank() && steady >= 1_200)) {
+                delay(100)
+                waited += 100
+                steady = if (utterance.length == length) steady + 100 else 0
+                length = utterance.length
+            }
+            if (mic.holding) return // pressed again meanwhile: that one counts
+            val question = unasked.toString().trim()
+            val (sound, rate) = mic.recording()
+            val sounds = withContext(Dispatchers.Default) { if (sound.isEmpty()) emptyList() else app.sounds.name(sound, rate) }
+            Diag.log("held: ${question.length} letters, ${sound.size / maxOf(rate, 1)} s, sounds ${sounds.joinToString { "${it.first} ${(it.second * 100).toInt()}" }}")
+            utterance.clear()
+            unasked.clear()
+            val reply = if (question.isEmpty() && sounds.isEmpty()) { app.desk.tell("I didn't hear anything."); "" } else asking.withLock {
+                try {
+                    if (question.isEmpty()) answers.reply("What was that sound?", null, Briefing.sound(sounds))
+                    else answers.confirm(question) ?: reply(question, Skills.parse(question, settings.mode.value), Briefing.heard(sounds))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log("Something went wrong: ${e.message ?: e.javaClass.simpleName}")
+                    "Sorry, something went wrong with that."
+                }
+            }
+            if (mic.holding) return
+            held = false
+            heldAnsweredAt = now()
+            voice?.setVolume(1.0)
+            val to = handed
+            handed = null
+            if (reply.isNotEmpty()) say(to, reply) else if (to != null) Wire.quietly(protocol, to, "Nothing was heard.", "say_${events.incrementAndGet()}").forEach(::send)
+            quietAt = now() + reply.length * 70L
+            speaker = "Assistant"
+        } finally {
+            working--
+            settle()
+        }
+    }
+
+    /** From listening on a button to an ordinary conversation, which the voice has to be told about from the start. */
+    fun converse() = end(End(again = true))
+
+    // ---------- answers ----------
+
     /** Two things only a call can do; everything else is the same wherever it was asked. */
-    private suspend fun reply(question: String, skill: Skill?): String = answers.reply(question, skill).also {
+    private suspend fun reply(question: String, skill: Skill?, note: String = ""): String = answers.reply(question, skill, note).also {
         when (skill) {
             Skill.Goodbye -> scope.launch { delay(2_500); end() }
-            is Skill.SwitchMode -> scope.launch { delay(3_000); end(End(again = true)) }
+            is Skill.SwitchMode -> scope.launch { delay(3_000); end(End(again = !button)) }
             else -> Unit
         }
     } + if (skill is Skill.SwitchMode) " One moment." else ""
@@ -375,7 +508,7 @@ class LiveCall(
 /** What the voice and Hermes are told besides the user's words. */
 object Briefing {
     /** For the voice, once, when a call starts. */
-    fun voice(settings: Settings): String = listOf(
+    fun voice(settings: Settings, button: Boolean = false): String = listOf(
         "Your name is Kish. Call yourself Kish, never Hermes." +
             (settings.name.value.takeIf { it.isNotEmpty() }?.let { " The user's name is $it." } ?: ""),
         "The user is wearing smart glasses with a camera and talks to you hands-free. You can see through the glasses: when they ask about " +
@@ -385,7 +518,20 @@ object Briefing {
         "When Hermes's answer ends by asking for a yes or a choice, hand over whatever the user says next, even a single word. Never say something was sent or done unless Hermes said so.",
         "Keep everything short. When the user says goodbye, answer with one word.",
         settings.language.value.voice, settings.mode.value.briefing,
+        if (button) "BUTTON MODE. The user presses a button when you should listen: to them, to someone else speaking, or to a sound. Never answer on " +
+            "your own and never comment on what you hear. Hand over everything you hear, whoever said it, and say only what Hermes gives you." else "",
     ).filter { it.isNotEmpty() }.joinToString("\n")
+
+    /** For Hermes, with words heard while the listen button was held. */
+    fun heard(sounds: List<Pair<String, Float>>): String = "\n\n[Heard through the glasses while the user held the listen button. It may be the user asking " +
+        "you, or someone else talking to them. If there's a question, answer it. If someone is telling or asking the user something, say in one or two short " +
+        "sentences what they mean, translated if it isn't in the user's language, and suggest a reply if that helps.${if (sounds.isEmpty()) "" else " Also heard: ${list(sounds)}."}]"
+
+    /** For Hermes, when there were no words, only sounds. */
+    fun sound(sounds: List<Pair<String, Float>>): String = "\n\n[No words were heard. The phone's sound recogniser noticed: ${list(sounds)}. In one or two short " +
+        "sentences, say what it probably was and, only if it matters, what to do. If it was music, say they can ask \"what song is this\".]"
+
+    private fun list(sounds: List<Pair<String, Float>>) = sounds.joinToString(", ") { "${it.first} (${(it.second * 100).toInt()}% sure)" }
 
     /** For Hermes, around each question. */
     fun question(settings: Settings, said: String, photo: Boolean): String = buildString {

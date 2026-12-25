@@ -34,6 +34,16 @@ function Find-Watch {
     }
 }
 
+# A watch announces its address on the Wi-Fi itself, so usually nobody has to type it. Empty when it can't be found.
+function Find-Address($kind, $seconds, $ip) {
+    for ($i = 0; $i -lt $seconds; $i++) {
+        foreach ($line in (Adb mdns services) -split "`n") {
+            if ($line -match "_adb-tls-$kind\S*\s+((\d{1,3}(?:\.\d{1,3}){3}):\d{2,5})" -and (-not $ip -or $Matches[2] -eq $ip)) { return $Matches[1] }
+        }
+        Start-Sleep -Seconds 1
+    }
+}
+
 function Ask-Address($question, $given) {
     $a = $given
     while ($a -notmatch '^\d{1,3}(\.\d{1,3}){3}:\d{2,5}$') {
@@ -55,11 +65,17 @@ if (-not $watch) {
     Say 'On the watch: Settings > Developer options > Wireless debugging > Pair new device.' 'Cyan'
     Say 'It shows a 6-digit Wi-Fi pairing code, with an IP address & Port. Keep that screen open.' 'Cyan'
     Say ''
+    if (-not $PairAt) { Say 'Looking for the watch (up to a minute)...'; $PairAt = Find-Address 'pairing' 60 }
+    if ($PairAt) { Say "Found it at $PairAt. The watch should show the same IP address & Port." 'Green' }
     $pair = Ask-Address 'IP address & Port on that screen' $PairAt
     while ($Code -notmatch '^\d{6}$') { $Code = (Read-Host '6-digit pairing code') -replace '\D', '' }
     $said = Adb pair $pair $Code
     if ($said -notmatch 'Successfully paired') { Say $said; Stop-Here "The watch didn't accept that. Close the screen on the watch, tap Pair new device again and use the new numbers." }
     Say 'Paired.' 'Green'
+    if (-not $ConnectAt) {
+        $found = Find-Address 'connect' 15 ($pair -split ':')[0]
+        if ($found) { Adb connect $found | Out-Null }
+    }
     Start-Sleep -Seconds 2
     $watch = Find-Watch
     if (-not $watch) {

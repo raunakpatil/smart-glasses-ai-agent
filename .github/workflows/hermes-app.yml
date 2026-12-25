@@ -101,6 +101,7 @@ jobs:
           class A { static int Main(string[] a) {
             string s = string.Join(" ", a); bool on = File.Exists("on"); File.AppendAllText("adb.log", s + "\n");
             if (a[0] == "devices") Console.WriteLine("List of devices attached\nPHONE1\tdevice" + (on ? "\n192.168.1.5:40000\tdevice" : ""));
+            else if (a[0] == "mdns") Console.WriteLine(File.Exists("silent") ? "List of discovered mdns services" : "List of discovered mdns services\nadb-X-1\t_adb-tls-connect._tcp\t192.168.1.9:39999\nadb-W-1\t_adb-tls-pairing._tcp\t192.168.1.5:41000\nadb-W-1\t_adb-tls-connect._tcp\t192.168.1.5:40000");
             else if (s.Contains("getprop")) Console.WriteLine(s.Contains("PHONE1") ? "phone" : "nosdcard,watch");
             else if (a[0] == "pair") { if (a[2] != "123456") { Console.Error.WriteLine("Failed: wrong code"); return 1; } Console.WriteLine("Successfully paired to " + a[1]); }
             else if (a[0] == "connect") { File.WriteAllText("on", ""); Console.WriteLine("connected to " + a[1]); }
@@ -111,6 +112,9 @@ jobs:
           $more = "-Adb $pwd\adb.exe -Apk Kish-Watch.apk -PairAt 192.168.1.5:41000 -ConnectAt 192.168.1.5:40000"
           $bad = Invoke-Expression "$run $more -Code 000000" | Out-String; $bad
           if ($LASTEXITCODE -ne 1 -or $bad -notmatch "didn't accept") { throw 'a wrong code is not explained' }
+          $auto = Invoke-Expression "$run -Adb $pwd\adb.exe -Apk Kish-Watch.apk -Code 123456" | Out-String; $auto; Get-Content adb.log
+          if ($LASTEXITCODE -ne 0 -or $auto -notmatch 'Found it at 192.168.1.5:41000' -or -not (Select-String -Quiet -Path adb.log -Pattern '^connect 192.168.1.5:40000')) { throw 'it did not find the watch by itself' }
+          Remove-Item on, adb.log; Set-Content silent x
           $good = Invoke-Expression "$run $more -Code 123456" | Out-String; $good; Get-Content adb.log
           if ($LASTEXITCODE -ne 0 -or $good -notmatch 'Kish is on your watch') { throw 'it did not install' }
           if (-not (Select-String -Quiet -Path adb.log -Pattern '^-s 192.168.1.5:40000 install -r -g')) { throw 'it did not install on the watch' }

@@ -12,8 +12,12 @@ android {
         applicationId = "app.hermesglasses"
         minSdk = 34 // Meta's glasses SDK needs Android 14
         targetSdk = 35
-        versionCode = 231
-        versionName = "2.3.1"
+        // Every build on GitHub is a version of its own, so each can update the one before. -Pbump makes a later one, for the tests.
+        val build = (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInt() + (findProperty("bump") as String? ?: "0").toInt()
+        versionCode = 1000 + build
+        versionName = "2.4.$build"
+        // Updates come from the releases of whichever repository built the app.
+        buildConfigField("String", "UPDATES", System.getenv("GITHUB_REPOSITORY")?.let { "\"https://github.com/$it/releases/\"" } ?: "\"\"")
         manifestPlaceholders["mwdat_application_id"] = "0"
         manifestPlaceholders["mwdat_client_token"] = "0"
         // Phones are arm64. The emulator checks build with -Pabi=x86_64.
@@ -39,7 +43,7 @@ android {
     // Shared with the watch app: what they tell each other, fonts and icons.
     sourceSets["main"].apply { java.srcDir("../shared/java"); res.srcDir("../shared/res") }
     lint { checkReleaseBuilds = false }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

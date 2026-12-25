@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -95,6 +96,14 @@ class WatchDesk(private val app: GlassesApp) {
     private var quiet: Answers? = null
     private var closing: Job? = null
 
+    /** How the watch's own app is doing: its version, how much of a newer one has arrived, and what went wrong. */
+    data class WatchApp(val version: Int = 0, val percent: Int = -1, val problem: String = "")
+    private val _watchApp = MutableStateFlow(WatchApp(app.settings.watchVersion))
+    val watchApp: StateFlow<WatchApp> = _watchApp
+    private var updating: Job? = null
+    /** A release that is newer than the app on the watch. */
+    fun newerForWatch(): Release? = app.updates.latest.value?.takeIf { _watchApp.value.version in 1 until it.code }
+
     init {
         // A call beginning or ending always shows on the watch, so its face can carry the way back to Kish.
         scope.launch { Status.phase.map { it.inCall }.distinctUntilChanged().drop(1).collectLatest { if (_linked.value && live?.isActive != true) push() } }
@@ -125,6 +134,7 @@ class WatchDesk(private val app: GlassesApp) {
     /** Whether the watch reacts, for the button on the phone. */
     suspend fun test(): Boolean {
         find()
+        push() // whether it really arrives, not only whether the watch can be seen
         if (_linked.value) alert("Test", "Your watch and Kish are connected.")
         return _linked.value
     }
@@ -166,6 +176,7 @@ class WatchDesk(private val app: GlassesApp) {
             caption = Status.lines.value.lastOrNull { it.who == Who.Hermes }?.text?.takeLast(280)?.takeIf { phase.inCall }.orEmpty(),
             note = note, timers = Timers.running(app).map { WristTimer(it.first, it.second) },
             cards = cards.value.map { c -> if (c.ask != null && c.ask.id != open) c.copy(ask = null) else c }, fresh = fresh, loud = loud,
+            update = newerForWatch()?.name.orEmpty(), updating = _watchApp.value.percent,
         )
     }
 
@@ -181,7 +192,7 @@ class WatchDesk(private val app: GlassesApp) {
         if (live?.isActive == true) return
         live = scope.launch {
             launch { while (SystemClock.elapsedRealtime() < watchedUntil) delay(2_000); live?.cancel() }
-            combine(listOf(Status.phase, Status.lines, app.settings.mode, app.settings.wake, app.glasses.name, app.watcher.doing, busy)) { it.toList() }
+            combine(listOf(Status.phase, Status.lines, app.settings.mode, app.settings.wake, app.glasses.name, app.watcher.doing, busy, app.updates.latest, _watchApp)) { it.toList() }
                 .drop(1).conflate().collect { push(); delay(400) } // words arrive many times a second; a few updates are enough
         }
     }
@@ -195,7 +206,9 @@ class WatchDesk(private val app: GlassesApp) {
             app.settings.setWatchSeen()
             _linked.value = true
             Diag.log("watch button: ${it.act}")
+            if (it.version > 0 && it.version != _watchApp.value.version) { app.settings.watchVersion = it.version; _watchApp.value = _watchApp.value.copy(version = it.version) }
             awake { act(it) }
+            if (it.act == Act.Hello) app.updates.look()
         }
     }
 
@@ -220,8 +233,51 @@ class WatchDesk(private val app: GlassesApp) {
             Act.Mode -> Mode.entries.firstOrNull { m -> m.label == it.text }?.let(app.settings::setMode)
             Act.CancelTimers -> Timers.cancelAll(app)
             Act.StopWatching -> app.watcher.stop()
+            Act.LookForUpdate -> note = try { app.updates.check(); if (newerForWatch() == null) "You have the newest version." else "" }
+                catch (e: CancellationException) { throw e } catch (e: Exception) { "I couldn't check. Is your phone online?" }
+            Act.Update -> updateWatch()
         }
         push()
+    }
+
+    // ---------- a newer app for the watch ----------
+
+    /** Tells the watch about a new version even if Kish isn't open there. */
+    suspend fun offerUpdate() { if (newerForWatch() != null) push() }
+
+    /** Fetches the newer watch app and passes it on, piece by piece. The watch checks and installs it itself. */
+    fun updateWatch() {
+        if (updating?.isActive == true) return
+        val r = newerForWatch() ?: return
+        fun at(percent: Int) { if (percent / 5 != _watchApp.value.percent / 5 || _watchApp.value.percent < 0) _watchApp.value = _watchApp.value.copy(percent = percent, problem = "") }
+        updating = scope.launch {
+            val problem = try {
+                var why = ""
+                awake {
+                    at(0)
+                    val file = app.updates.fetch(r, r.watch) { at(it * 30 / 100) }
+                    val bytes = withContext(Dispatchers.IO) { file.readBytes() }
+                    val count = (bytes.size + Paths.PIECE - 1) / Paths.PIECE
+                    Diag.log("watch update: ${_watchApp.value.version} to ${r.code}, $count pieces")
+                    for (i in 0 until count) {
+                        val piece = bytes.copyOfRange(i * Paths.PIECE, minOf((i + 1) * Paths.PIECE, bytes.size))
+                        val path = "${Paths.UPDATE}${r.code}/$i/$count/${r.watch.sha256}"
+                        if (!line.send(path, piece) && !line.send(path, piece)) { why = "The watch went out of reach. Try again."; return@awake }
+                        at(30 + (i + 1) * 70 / count)
+                    }
+                    // The watch reports its new version as soon as it runs.
+                    withTimeoutOrNull(90_000) { _watchApp.first { it.version >= r.code } } ?: run { why = "The watch didn't install it. Open Kish on the watch and tap Update there." }
+                }
+                why
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Diag.log("watch update: $e")
+                "The download stopped. Try again."
+            }
+            _watchApp.value = _watchApp.value.copy(percent = -1, problem = problem)
+            if (problem.isNotEmpty()) { note = problem; push() }
+        }
     }
 
     /** A question typed or dictated on the watch: answered in writing only. */

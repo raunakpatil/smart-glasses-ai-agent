@@ -27,6 +27,7 @@ object Alerts {
     private const val CALL = "call"
     private const val CARD = 1
     private const val ONGOING = 2
+    private const val UPDATE = 3
 
     fun update(context: Context, before: WristState?, now: WristState) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -42,6 +43,17 @@ object Alerts {
             // What it asked has been dealt with elsewhere: a button that no longer does anything shouldn't stay.
             before?.cards?.firstOrNull()?.ask != null && now.cards.firstOrNull()?.ask == null -> nm.cancel(CARD)
         }
+        if (now.update.isNotEmpty() && !Phone.onScreen && firstTime(context, "told", now.update)) nm.notify(UPDATE, NotificationCompat.Builder(context, LOUD)
+            .setSmallIcon(R.drawable.ic_notification).setContentTitle("Kish ${now.update} is ready").setContentText("Tap to update your watch.").setAutoCancel(true).setLocalOnly(true)
+            .setContentIntent(PendingIntent.getActivity(context, UPDATE, Intent(context, MainActivity::class.java).putExtra("update", true), PendingIntent.FLAG_IMMUTABLE)).build())
+    }
+
+    /** True once for every new [version], so nobody is told twice. */
+    fun firstTime(context: Context, what: String, version: String): Boolean {
+        val prefs = context.getSharedPreferences("watch", Context.MODE_PRIVATE)
+        if (prefs.getString(what, "") == version) return false
+        prefs.edit().putString(what, version).apply()
+        return true
     }
 
     fun clear(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(CARD)

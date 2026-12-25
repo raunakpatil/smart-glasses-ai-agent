@@ -8,6 +8,8 @@ Puts Kish on a Galaxy Watch4 or newer (or another watch with Wear OS 4 or newer)
    watch shows under **Wireless debugging**, **Pair new device**.
 4. Open Kish on the phone once.
 
+That is needed only once. Later versions pop up on the watch, and **Update** there gets them from GitHub through the phone.
+
 ## Start it with your wrist
 
 On the watch, open **Settings**, **Buttons and gestures** (older software: **Advanced features**, **Gestures**), then the knock-knock

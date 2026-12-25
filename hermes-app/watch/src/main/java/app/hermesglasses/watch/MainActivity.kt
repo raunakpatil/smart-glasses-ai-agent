@@ -21,6 +21,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.wear.input.RemoteInputIntentHelper
+import app.hermesglasses.wrist.SelfUpdate
 import app.hermesglasses.wrist.Shakes
 import app.hermesglasses.wrist.WristDo
 import app.hermesglasses.wrist.WristDo.Act
@@ -32,6 +33,7 @@ sealed interface Page {
     data object Home : Page
     data object Modes : Page
     data class Answer(val id: String) : Page
+    data object Update : Page
 }
 
 class MainActivity : ComponentActivity() {
@@ -83,6 +85,7 @@ class MainActivity : ComponentActivity() {
         val card = intent.getStringExtra("card").orEmpty()
         val waiting = Phone.state.value?.cards?.firstOrNull()?.takeIf { it.ask != null }?.id
         when {
+            intent.getBooleanExtra("update", false) -> page = Page.Update
             intent.getBooleanExtra("talk", false) -> { page = Page.Home; press(Act.Talk) }
             card.isNotEmpty() -> page = Page.Answer(card)
             waiting != null -> page = Page.Answer(waiting)
@@ -92,6 +95,13 @@ class MainActivity : ComponentActivity() {
     }
 
     fun press(act: Act, id: String = "", text: String = "") = Phone.press(this, act, id, text)
+
+    /** Android asks the user once whether Kish may install its own updates. */
+    fun update() {
+        if (SelfUpdate.allowed(this)) return press(Act.Update)
+        runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:$packageName"))) }
+            .onFailure { Phone.tell("Run the watch installer on your computer once more to allow updates") }
+    }
 
     fun setListenWhenOpened(on: Boolean) { listenOnOpen = on; prefs.edit().putBoolean("listenOnOpen", on).apply() }
 

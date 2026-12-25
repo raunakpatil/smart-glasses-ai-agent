@@ -170,6 +170,7 @@ private fun KishApp(app: GlassesApp, screen: MainActivity, act: Actions) {
                                     TvRemoteSection(app)
                                     SongSection(app)
                                     HermesSection(app, act)
+                                    UpdateSection(app)
                                 }
                                 Tab.Keys -> AiScreen(app)
                             }
@@ -182,6 +183,7 @@ private fun KishApp(app: GlassesApp, screen: MainActivity, act: Actions) {
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(140.dp)
             .background(Brush.verticalGradient(listOf(Color.Transparent, Look.ink.page.copy(alpha = 0.92f), Look.ink.page))))
         FloatingNav(tab, { screen.tab = it }, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp))
+        UpdatePopup(app, act)
     }
 }
 
@@ -230,6 +232,9 @@ private fun WatchSection(app: GlassesApp, act: Actions) {
     val linked by app.desk.linked.collectAsState()
     val seen by app.settings.watchSeen.collectAsState()
     val on by app.settings.watch.collectAsState()
+    val watchApp by app.desk.watchApp.collectAsState()
+    val latest by app.updates.latest.collectAsState()
+    val newer = latest?.takeIf { watchApp.version in 1 until it.code }
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     SectionLabel("Watch")
@@ -257,6 +262,76 @@ private fun WatchSection(app: GlassesApp, act: Actions) {
             }
         }, Modifier.fillMaxWidth(), enabled = !busy)
         note?.let { Spacer(Modifier.height(8.dp)); Note(it) }
+        if (newer != null) {
+            Spacer(Modifier.height(8.dp))
+            GhostPill(if (watchApp.percent >= 0) "Updating the watch: ${watchApp.percent}%" else "Update the watch to ${newer.name}", { app.desk.updateWatch() }, Modifier.fillMaxWidth(), enabled = watchApp.percent < 0)
+            if (watchApp.problem.isNotEmpty()) { Spacer(Modifier.height(8.dp)); Note(watchApp.problem) }
+        }
+    }
+}
+
+/** Which version's pop-up was put off, until the app is next started. */
+private var putOff by mutableIntStateOf(0)
+
+/** Comes up when there's a new version, and stays through the download. */
+@Composable
+private fun UpdatePopup(app: GlassesApp, act: Actions) {
+    val state by app.updates.state.collectAsState()
+    val phase by Status.phase.collectAsState()
+    val release = when (val s = state) {
+        is Updates.State.Ready -> s.release; is Updates.State.NeedsYes -> s.release; is Updates.State.Loading -> s.release
+        is Updates.State.Installing -> s.release; is Updates.State.Failed -> s.release; else -> null
+    } ?: return
+    if (putOff == release.code || phase.inCall) return
+    val busy = state is Updates.State.Loading || state is Updates.State.Installing
+    val later = { putOff = release.code }
+    androidx.compose.ui.window.Dialog(onDismissRequest = { if (!busy) later() }) {
+        GlowCard(Modifier.fillMaxWidth(), glow = Glows.Violet, from = GlowFrom.TopRight, strength = 0.6f) {
+            IconBadge(Icons.Outlined.SystemUpdate, bg = Color.Black.copy(alpha = 0.35f))
+            Spacer(Modifier.height(14.dp))
+            Text(if (state is Updates.State.NeedsYes) "Allow updates once" else "Kish ${release.name} is ready", style = MaterialTheme.typography.titleLarge, color = Look.ink.onCard)
+            Spacer(Modifier.height(6.dp))
+            Text(when (val s = state) {
+                is Updates.State.NeedsYes -> "Android wants to know that Kish may install its own updates. Tap Open setting, switch it on for Kish, then come back here."
+                is Updates.State.Loading -> "Getting it from GitHub: ${s.percent}%"
+                is Updates.State.Installing -> "Installing. Kish closes for a moment. Tap its notification to open it again."
+                is Updates.State.Failed -> s.why
+                else -> release.notes.ifEmpty { "Small improvements." }
+            }, style = MaterialTheme.typography.bodyMedium, color = Look.ink.onCard2, modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()))
+            Spacer(Modifier.height(18.dp))
+            when (state) {
+                is Updates.State.Loading -> LinearProgressIndicator(progress = { (state as? Updates.State.Loading)?.percent?.div(100f) ?: 1f }, modifier = Modifier.fillMaxWidth(), color = Look.ink.onCard, trackColor = Look.ink.line)
+                is Updates.State.Installing -> LinearProgressIndicator(Modifier.fillMaxWidth(), color = Look.ink.onCard, trackColor = Look.ink.line)
+                else -> {
+                    if (state is Updates.State.NeedsYes) PillAction("Open setting", act.allowUpdates, Modifier.fillMaxWidth(), light = true)
+                    else PillAction(if (state is Updates.State.Failed) "Try again" else "Update", { app.updates.install(release) }, Modifier.fillMaxWidth(), icon = Icons.Outlined.Download, light = true)
+                    Spacer(Modifier.height(8.dp))
+                    GhostPill("Later", later, Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateSection(app: GlassesApp) {
+    val state by app.updates.state.collectAsState()
+    val latest by app.updates.latest.collectAsState()
+    val newer = latest?.takeIf { it.code > BuildConfig.VERSION_CODE }
+    SectionLabel("Updates")
+    GlowCard(Modifier.fillMaxWidth(), glow = Glows.Violet, from = GlowFrom.TopRight, strength = if (newer != null) 0.6f else 0.25f) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(Icons.Outlined.SystemUpdate, bg = Color.Black.copy(alpha = 0.35f))
+            StatusPill(if (newer != null) "Update ready" else if (latest != null) "Up to date" else "Not checked", ok = newer == null && latest != null)
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("Kish ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleLarge, color = Look.ink.onCard)
+        Text(if (newer != null) "Kish ${newer.name} is ready." else "New versions come straight from GitHub and pop up here and on your watch.",
+            style = MaterialTheme.typography.bodySmall, color = Look.ink.onCard2)
+        Spacer(Modifier.height(14.dp))
+        if (newer != null) PillAction("Update", { putOff = 0; app.updates.install(newer) }, Modifier.fillMaxWidth(), icon = Icons.Outlined.Download, light = true)
+        else GhostPill(if (state == Updates.State.Checking) "Checking…" else "Check for updates", { app.updates.look(now = true) }, Modifier.fillMaxWidth(), enabled = state != Updates.State.Checking)
+        (state as? Updates.State.Failed)?.takeIf { it.release == null }?.let { Spacer(Modifier.height(8.dp)); Note(it.why) }
     }
 }
 

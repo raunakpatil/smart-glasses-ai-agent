@@ -44,6 +44,12 @@ function Find-Address($kind, $seconds, $ip) {
     }
 }
 
+function Find-Known {
+    foreach ($line in (Adb mdns services) -split "`n") {
+        if ($line -match '_adb-tls-connect\S*\s+(\d{1,3}(?:\.\d{1,3}){3}:\d{2,5})') { $Matches[1] }
+    }
+}
+
 function Ask-Address($question, $given) {
     $a = $given
     while ($a -notmatch '^\d{1,3}(\.\d{1,3}){3}:\d{2,5}$') {
@@ -59,11 +65,14 @@ if ($CheckOnly) { Say (Adb version); exit 0 }
 if (-not (Test-Path $Apk)) { Stop-Here 'Kish-Watch.apk is missing. Unzip the whole folder first, then run this again from there.' }
 
 $watch = Find-Watch
-if (-not $watch -and $ConnectAt) { # paired before: the address is enough
-    Say "Connecting to the watch at $ConnectAt..."
-    Say (Adb connect $ConnectAt)
-    Start-Sleep -Seconds 1
-    $watch = Find-Watch
+if (-not $watch) { # a watch that was paired before needs no new code
+    Say 'Looking for a watch this computer already knows...'
+    for ($i = 0; $i -lt 6 -and -not $watch; $i++) {
+        $known = if ($ConnectAt) { @($ConnectAt) } else { @(Find-Known) }
+        foreach ($to in $known) { Adb connect $to | Out-Null }
+        $watch = Find-Watch
+        if (-not $watch) { Start-Sleep -Seconds 1 }
+    }
 }
 if (-not $watch) {
     Say ''
@@ -102,8 +111,11 @@ if ($said -notmatch '(?m)^Success') {
     if ($said -match 'UPDATE_INCOMPATIBLE') { Stop-Here 'Another Kish is on the watch already. Remove it there first, then run this again.' }
     Stop-Here "It didn't install. The lines above say why."
 }
+# So that new versions can come from inside Kish: its Update button works without this computer.
+Adb -s $watch shell appops set app.hermesglasses REQUEST_INSTALL_PACKAGES allow | Out-Null
 Adb -s $watch shell am start -n app.hermesglasses/app.hermesglasses.watch.MainActivity | Out-Null
 Adb disconnect $watch | Out-Null
 Say ''
 Say 'Kish is on your watch.' 'Green'
+Say 'From now on, new versions come from the Update button in Kish itself.'
 Say 'Now open Kish on your phone once. Then turn Wireless debugging off again on the watch: it uses battery.'

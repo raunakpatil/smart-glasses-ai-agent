@@ -1,0 +1,2 @@
+- Kish updates itself: new versions pop up on the phone and on the watch
+- The watch finds your phone again

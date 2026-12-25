@@ -12,8 +12,10 @@ android {
         applicationId = "app.hermesglasses" // the phone and the watch only talk to each other under the same name and signature
         minSdk = 33 // Wear OS 4, what the Galaxy Watch6 shipped with
         targetSdk = 34
-        versionCode = 231
-        versionName = "2.3.1"
+        // Every build on GitHub is a version of its own, so each can update the one before. -Pbump makes a later one, for the tests.
+        val build = (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInt() + (findProperty("bump") as String? ?: "0").toInt()
+        versionCode = 1000 + build
+        versionName = "2.4.$build"
     }
 
     System.getenv("HERMES_KEYSTORE")?.let { path ->
@@ -29,7 +31,7 @@ android {
     }
     sourceSets["main"].apply { java.srcDir("../shared/java"); res.srcDir("../shared/res") }
     lint { checkReleaseBuilds = false }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

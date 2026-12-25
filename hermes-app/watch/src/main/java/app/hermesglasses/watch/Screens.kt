@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.PhoneAndroid
@@ -85,6 +86,12 @@ fun KishOnWatch(watch: MainActivity) {
     val now = state ?: WristState()
     LaunchedEffect(fresh) { fresh?.let { watch.page = Page.Answer(it); Phone.seen() } } // a new answer comes to the front by itself
     LaunchedEffect(note) { if (note.isNotEmpty()) { delay(3_500); Phone.noteSeen() } }
+    // A new version comes up by itself once. After that it waits on the front page.
+    LaunchedEffect(now.update, now.inCall) {
+        if (now.update.isEmpty() || now.inCall) return@LaunchedEffect
+        delay(2_500)
+        if (watch.page == Page.Home && now.cards.firstOrNull()?.ask == null && Alerts.firstTime(watch, "offered", now.update)) watch.page = Page.Update
+    }
     val page = watch.page
     val view = LocalView.current
     val listening = now.button && now.phase in listOf("Connecting", "Hearing", "Thinking", "Speaking")
@@ -99,6 +106,7 @@ fun KishOnWatch(watch: MainActivity) {
                 behind && page == Page.Home -> Box(Modifier.fillMaxSize().background(Ink.page))
                 behind || page == Page.Home -> Home(watch, now, found = state != null, lost)
                 page == Page.Modes -> Modes(watch, now)
+                page == Page.Update -> Update(watch, now)
                 page is Page.Answer -> Answer(watch, now, now.cards.firstOrNull { it.id == page.id } ?: now.cards.firstOrNull())
             }
         }
@@ -137,6 +145,12 @@ private fun Home(watch: MainActivity, s: WristState, found: Boolean, lost: Boole
     Page(top = 0, glow = if (s.phase == "Hearing") Glow.Magenta else if (!s.inCall || s.button) Glow.Violet else if (s.phase == "Speaking") Glow.Violet else Glow.Magenta) {
         item { if (s.inCall && !s.button) InCall(watch, s, screen) else Front(watch, s, found, lost, screen) }
         s.cards.firstOrNull()?.ask?.let { item { CardRow(watch, s.cards.first()) } }
+        if (s.update.isNotEmpty()) item {
+            Card(glow = Glow.Violet, onClick = { watch.page = Page.Update }) {
+                Words("Update ready", 15.sp, Modifier.fillMaxWidth(), weight = Weight.Medium)
+                Words(if (s.updating >= 0) "Getting it: ${s.updating}%" else "Kish ${s.update}", 12.sp, Modifier.fillMaxWidth(), color = Ink.text2)
+            }
+        }
         if (s.timers.isNotEmpty()) item { Timers(watch, s) }
         if (s.watching.isNotEmpty()) item {
             Card(glow = Glow.Mint) {
@@ -154,6 +168,8 @@ private fun Home(watch: MainActivity, s: WristState, found: Boolean, lost: Boole
                 Words("For a knock-knock, or a double press of Home", 12.sp, Modifier.fillMaxWidth(), color = Ink.text2)
             }
         }
+        if (s.update.isEmpty()) item { Pill("Check for updates", { watch.press(Act.LookForUpdate) }, enabled = found && !lost) }
+        item { Words("Kish ${BuildConfig.VERSION_NAME}", 10.sp, weight = Weight.Mono, color = Ink.text2) }
     }
 }
 
@@ -288,6 +304,24 @@ private fun Answer(watch: MainActivity, s: WristState, c: WristCard?) {
                 else Pill("Talk", { watch.press(Act.Talk); watch.page = Page.Home }, icon = Icons.Filled.Mic)
             }
         }
+    }
+}
+
+@Composable
+private fun Update(watch: MainActivity, s: WristState) {
+    val note by Phone.note.collectAsState()
+    Page(glow = Glow.Violet) {
+        item { Words(if (s.update.isEmpty()) "Up to date" else "Update ready", 22.sp, weight = Weight.Light) }
+        item { Words(if (s.update.isEmpty()) "Kish ${BuildConfig.VERSION_NAME}" else "Kish ${s.update} for your watch", 13.sp, color = Ink.text2) }
+        when {
+            s.update.isEmpty() -> item { Pill("Done", { watch.page = Page.Home }) }
+            s.updating >= 0 -> item { Words(if (s.updating < 100) "Getting it: ${s.updating}%" else note.ifEmpty { "Installing" }, 17.sp, Modifier.padding(vertical = 10.dp), weight = Weight.Medium) }
+            else -> {
+                item { Pill("Update", { watch.update() }, icon = Icons.Outlined.Download, light = true) }
+                item { Pill("Later", { watch.page = Page.Home }) }
+            }
+        }
+        if (s.updating >= 0) item { Words("Keep the watch near your phone. Kish closes for a moment at the end.", 12.sp, Modifier.fillMaxWidth(0.9f), color = Ink.text2) }
     }
 }
 

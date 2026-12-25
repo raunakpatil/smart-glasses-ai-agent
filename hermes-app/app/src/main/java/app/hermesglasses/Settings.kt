@@ -70,6 +70,11 @@ class Settings(context: Context, private val secure: Store) {
     /** Whether Kish has ever been found on a watch. */
     val watchSeen: StateFlow<Boolean> = _watchSeen
 
+    /** The version of Kish last seen on the watch; 0 when it never said. */
+    var watchVersion: Int
+        get() = prefs.getInt("watchVersion", 0)
+        set(v) { prefs.edit().putInt("watchVersion", v).apply() }
+
     fun setWatch(on: Boolean) { _watch.value = on; prefs.edit().putBoolean("watch", on).apply() }
     fun setWatchSeen() { if (!_watchSeen.value) { _watchSeen.value = true; prefs.edit().putBoolean("watchSeen", true).apply() } }
     fun setModel(m: String) { _model.value = m; prefs.edit().putString("model", m).apply() }

@@ -103,6 +103,28 @@ $W shell input keyevent KEYCODE_HOME; sleep 22
 $W shell dumpsys notification --noredact | grep -q "timer has finished" && pass "the wrist buzzes when Kish isn't open" || fail "no alert on the watch"; shot 11-alert
 $W shell am broadcast -a com.google.android.wearable.app.DEBUG_SURFACE --es operation add-tile --ecn component $pkg/$pkg.watch.TalkTile; sleep 4
 $W shell am broadcast -a com.google.android.wearable.app.DEBUG_SYSUI --es operation show-tile --ei index 0; sleep 6; shot 12-tile
+# A newer version, fetched by the phone and installed by the watch itself.
+code() { $1 shell dumpsys package $pkg | grep -m1 -o "versionCode=[0-9]*" | cut -d= -f2; }
+next=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['code'])" "$(dirname "$3")/next/version.json")
+mkdir -p /tmp/srv/latest/download /tmp/srv/download/kish-$next; cp "$(dirname "$3")"/next/* /tmp/srv/download/kish-$next/; cp "$(dirname "$3")/next/version.json" /tmp/srv/latest/download/
+nohup python3 -m http.server 9140 -d /tmp/srv > "$out/server.log" 2>&1 &
+$W shell input keyevent KEYCODE_BACK; $W shell input keyevent KEYCODE_HOME; sleep 2
+$W shell appops set $pkg REQUEST_INSTALL_PACKAGES allow
+$W shell am start -W -n $pkg/$pkg.watch.MainActivity >/dev/null; sleep 2
+$P shell input keyevent KEYCODE_WAKEUP; $P shell wm dismiss-keyguard; $P shell am start -n $pkg/.MainActivity --es updates http://10.0.2.2:9140/ >/dev/null
+sees "Update ready" "a new version pops up on the watch" 40; sleep 4; shot 21-update; $P exec-out screencap -p > "$out/p-update.png"
+tap Update 420; sleep 2; shot 22-updating
+for _ in $(seq 90); do [ "$(code "$W")" = "$next" ] && break; sleep 1; done
+[ "$(code "$W")" = "$next" ] && pass "Update on the watch installs the new version" || { fail "the watch is still $(code "$W"), not $next"; shot 23-not-updated; }
+$W shell am start -n $pkg/$pkg.watch.TestPhoneActivity >/dev/null; sleep 3; $W shell am start -W -n $pkg/$pkg.watch.MainActivity >/dev/null; sleep 8; shot 24-after-update
+ui | grep -q "Update ready" && fail "still offers the version it has" || pass "the new version doesn't offer itself again"
+$P shell am start -n $pkg/.MainActivity --ez install true >/dev/null; sleep 6; $P exec-out screencap -p > "$out/p-allow.png"
+$P shell appops set $pkg REQUEST_INSTALL_PACKAGES allow; $P shell input keyevent KEYCODE_HOME; sleep 1
+$P shell am start -n $pkg/.MainActivity --es updates http://10.0.2.2:9140/ >/dev/null; sleep 4; $P shell am start -n $pkg/.MainActivity --ez install true >/dev/null
+for _ in $(seq 90); do [ "$(code "$P")" = "$next" ] && break; sleep 1; done; sleep 4
+[ "$(code "$P")" = "$next" ] && pass "Update on the phone installs the new version" || { fail "the phone is still $(code "$P"), not $next"; $P exec-out screencap -p > "$out/p-not-updated.png"; }
+$P shell dumpsys notification --noredact | grep -q "Kish is updated to" && pass "says it's updated" || fail "no word after the update"
+$P shell am start -W -n $pkg/.TestWatchActivity >/dev/null; $P shell am start -W -n $pkg/.MainActivity --es preview http://10.0.2.2:9130 >/dev/null; sleep 5; $P exec-out screencap -p > "$out/p-after.png"
 $W shell am force-stop $pkg; $W shell wm size 432x432; sleep 3 # the 40 mm watch
 $W shell am start -n $pkg/$pkg.watch.TestPhoneActivity >/dev/null; sleep 2; $W shell am start -W -n $pkg/$pkg.watch.MainActivity >/dev/null; sleep 4; shot 13-small-home
 $W shell input swipe 216 330 216 60 300; $W shell input swipe 216 330 216 60 300; $W shell input swipe 216 330 216 60 300; sleep 1; shot 13b-small-end

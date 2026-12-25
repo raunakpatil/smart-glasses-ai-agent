@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import app.hermesglasses.wrist.Paths
+import app.hermesglasses.wrist.SelfUpdate
 import app.hermesglasses.wrist.WristDo
 import app.hermesglasses.wrist.WristState
 import com.google.android.gms.wearable.CapabilityClient
@@ -47,7 +48,7 @@ object Phone {
         val app = context.applicationContext
         scope.launch {
             // One after the other: letting go must never overtake pressing.
-            val sent = inOrder.withLock { send(app, WristDo(act, id, text).toJson().toByteArray()) }
+            val sent = inOrder.withLock { send(app, WristDo(act, id, text, SelfUpdate.version(app)).toJson().toByteArray()) }
             if (act != WristDo.Act.Bye) _lost.value = !sent
         }
     }
@@ -67,6 +68,7 @@ object Phone {
 
     fun receive(context: Context, path: String, body: ByteArray) {
         val app = context.applicationContext
+        if (path.startsWith(Paths.UPDATE)) return piece(app, path.removePrefix(Paths.UPDATE).split("/"), body)
         scope.launch {
             if (path.startsWith(Paths.PHOTO)) {
                 BitmapFactory.decodeByteArray(body, 0, body.size)?.let { _photos.value += path.removePrefix(Paths.PHOTO) to it }
@@ -84,8 +86,43 @@ object Phone {
         }
     }
 
+    // ---------- a newer version of this app, sent by the phone ----------
+
+    private var got = java.util.BitSet()
+    private var sha = ""
+
+    /** One at a time, on the thread the message came in on, so Android keeps the app awake for it. */
+    @Synchronized private fun piece(app: Context, about: List<String>, body: ByteArray) {
+        val version = about.getOrNull(0)?.toIntOrNull() ?: return
+        val index = about.getOrNull(1)?.toIntOrNull() ?: return
+        val count = about.getOrNull(2)?.toIntOrNull() ?: return
+        val sum = about.getOrNull(3) ?: return
+        if (version <= SelfUpdate.version(app) || index !in 0 until count || count > 1_000 || body.size > Paths.PIECE || !SelfUpdate.allowed(app)) return
+        val file = java.io.File(app.cacheDir, "update.apk")
+        if (sum != sha) { sha = sum; got = java.util.BitSet(); file.delete() }
+        java.io.RandomAccessFile(file, "rw").use { it.seek(index.toLong() * Paths.PIECE); it.write(body) }
+        got.set(index)
+        if (got.cardinality() < count) return
+        sha = ""
+        if (SelfUpdate.sha256(file) != sum) { file.delete(); _note.value = "The update arrived damaged. Try again."; return }
+        _note.value = "Installing. Kish closes for a moment"
+        runCatching { SelfUpdate.install(app, file) }.onFailure { _note.value = "The update didn't install." }
+    }
+
     fun seen() { _fresh.value = null }
     fun noteSeen() { _note.value = "" }
+    fun tell(text: String) { _note.value = text }
+}
+
+/** Tells the phone which version is here now, right after an update. */
+class UpdatedReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: android.content.Intent) {
+        if (intent.action != android.content.Intent.ACTION_MY_PACKAGE_REPLACED) return
+        java.io.File(context.cacheDir, "update.apk").delete()
+        Phone.press(context, WristDo.Act.Bye)
+        val done = goAsync()
+        android.os.Handler(context.mainLooper).postDelayed({ done.finish() }, 5_000)
+    }
 }
 
 /** Android starts this when the phone sends something, even if Kish isn't open on the watch. */

@@ -36,7 +36,7 @@ class Actions(
     val talk: () -> Unit, val hangUp: () -> Unit, val wake: (Boolean) -> Unit,
     val signIn: (String) -> Unit, val cancelSignIn: () -> Unit, val signOut: () -> Unit,
     val connectGlasses: () -> Unit, val allowCamera: () -> Unit, val updateGlasses: () -> Unit,
-    val allowPeople: () -> Unit, val allowOpening: () -> Unit, val allowBackground: () -> Unit, val relisten: () -> Unit, val watch: (Boolean) -> Unit,
+    val allowPeople: () -> Unit, val allowOpening: () -> Unit, val allowBackground: () -> Unit, val relisten: () -> Unit, val watch: (Boolean) -> Unit, val allowUpdates: () -> Unit,
 )
 
 class MainActivity : ComponentActivity() {
@@ -94,8 +94,10 @@ class MainActivity : ComponentActivity() {
             allowBackground = { safely { startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } },
             relisten = { if (app.settings.wake.value && Status.phase.value in listOf(Phase.Preparing, Phase.Waiting, Phase.Resting)) CallService.listen(this) },
             watch = { app.settings.setWatch(it); if (it) withMic(::readyForWatch) else readyForWatch() },
+            allowUpdates = { safely { startActivity(Intent(AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) } },
         )
         setContent { KishUi(app, this, actions) }
+        UpdateJob.schedule(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -116,6 +118,8 @@ class MainActivity : ComponentActivity() {
             app.settings.setReady()
         }
         if (intent.getBooleanExtra("wake", false)) app.settings.setWake(true)
+        intent.getStringExtra("updates")?.let { app.updates.from = it; app.updates.look(now = true) }
+        if (intent.getBooleanExtra("install", false)) app.updates.latest.value?.let(app.updates::install)
         intent.getStringExtra("ear")?.let { app.settings.setEar(Ear.valueOf(it)) }
         intent.getStringExtra("hear")?.let {
             WakeWord.testAudio = File(filesDir, it)
@@ -128,6 +132,8 @@ class MainActivity : ComponentActivity() {
         GlassesCamera.refreshPermissions()
         version++
         app.refresh(onlyIfOld = true)
+        app.updates.look()
+        Updates.clearNote(this)
         // Android stops the microphone when the phone restarts; opening the app brings listening back.
         if (app.settings.wake.value && app.hermes.signedIn && Status.phase.value == Phase.Off && allowed(Manifest.permission.RECORD_AUDIO)) {
             safely { CallService.listen(this) }

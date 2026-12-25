@@ -167,7 +167,7 @@ async def main():
                     web.post("/api/auth/ws-ticket", ticket)])
     run = web.AppRunner(app); await run.setup(); await web.TCPSite(run, "0.0.0.0", 9130).start()
     print("stand-in Hermes is up", flush=True)
-    try: await asyncio.wait_for(finished.wait(), 700)
+    try: await asyncio.wait_for(finished.wait(), 1500)
     except asyncio.TimeoutError: check("finished in time", False)
     open(out, "a").write("DONE\n")
     sys.exit(0 if results and all(results) else 1)

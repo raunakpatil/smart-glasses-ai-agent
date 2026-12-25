@@ -88,7 +88,7 @@ class MainActivity : ComponentActivity() {
             },
             allowOpening = { safely { startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) } },
             allowBackground = { safely { startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } },
-            relisten = { if (app.settings.wake.value && Status.phase.value in listOf(Phase.Preparing, Phase.Waiting)) CallService.listen(this) },
+            relisten = { if (app.settings.wake.value && Status.phase.value in listOf(Phase.Preparing, Phase.Waiting, Phase.Resting)) CallService.listen(this) },
         )
         setContent { KishUi(app, this, actions) }
     }
@@ -111,6 +111,7 @@ class MainActivity : ComponentActivity() {
             app.settings.setReady()
         }
         if (intent.getBooleanExtra("wake", false)) app.settings.setWake(true)
+        intent.getStringExtra("ear")?.let { app.settings.setEar(Ear.valueOf(it)) }
         intent.getStringExtra("hear")?.let {
             WakeWord.testAudio = File(filesDir, it)
             CallService.listen(this)
@@ -149,7 +150,7 @@ class MainActivity : ComponentActivity() {
         if (on) withMic { app.settings.setWake(true); CallService.listen(this) }
         else {
             app.settings.setWake(false)
-            if (Status.phase.value in listOf(Phase.Preparing, Phase.Waiting)) CallService.off(this)
+            if (Status.phase.value in listOf(Phase.Preparing, Phase.Waiting, Phase.Resting)) CallService.off(this)
         }
     }
 

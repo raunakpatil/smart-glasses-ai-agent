@@ -74,8 +74,8 @@ class Settings(context: Context, private val secure: Store) {
 }
 
 enum class Phase {
-    Off, Preparing, Waiting, Watching, Connecting, Talking, Speaking, Thinking, Ending;
-    val inCall get() = this !in listOf(Off, Preparing, Waiting, Watching)
+    Off, Preparing, Waiting, Resting, Watching, Connecting, Talking, Speaking, Thinking, Ending;
+    val inCall get() = this !in listOf(Off, Preparing, Waiting, Resting, Watching)
 }
 
 /** Whether the user's Hermes answers. */

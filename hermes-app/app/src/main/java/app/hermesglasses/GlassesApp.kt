@@ -25,6 +25,9 @@ class GlassesApp : Application() {
         set(v) { store["audd"] = v.trim().ifEmpty { null } }
     val tv by lazy { TvRemote(this) }
     val glasses by lazy { GlassesMonitor(this) }
+    val energy by lazy { Energy(this) }
+    /** Why hands-free is resting, for the screens. */
+    val resting = MutableStateFlow<Rest?>(null)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _link = MutableStateFlow(Link.Connecting)

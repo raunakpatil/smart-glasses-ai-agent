@@ -130,6 +130,33 @@ class SkillsTest {
         assertEquals(44 + 10, Songs.wav(ByteArray(10)).size)
     }
 
+    private fun sound(level: Int, seed: Int = 1): ByteArray {
+        val r = java.util.Random(seed.toLong())
+        return ByteArray(3200).also { b -> for (i in 0 until 1600) { val v = (r.nextGaussian() * level).toInt(); b[i * 2] = v.toByte(); b[i * 2 + 1] = (v shr 8).toByte() } }
+    }
+
+    @Test fun recognisesOnlyWhenThereIsSomethingToHear() {
+        val gate = SoundGate()
+        repeat(100) { assertEquals(SoundGate.Step.Quiet, gate.next(sound(20, it), 3200)) }
+        assertEquals(SoundGate.Step.Opens, gate.next(sound(400), 3200))
+        assertEquals(SoundGate.Step.Open, gate.next(sound(400), 3200))
+        val after = List(14) { gate.next(sound(20, it), 3200) }
+        assertEquals(1, after.count { it == SoundGate.Step.Closes })
+        assertEquals(SoundGate.Step.Quiet, after.last())
+        // A fan or a car becomes background after a while, and speech over it still opens.
+        repeat(400) { gate.next(sound(500, it), 3200) }
+        assertEquals(SoundGate.Step.Quiet, gate.next(sound(500, 999), 3200))
+        assertEquals(SoundGate.Step.Opens, gate.next(sound(1500), 3200))
+    }
+
+    @Test fun restsWhenHotOrLowWithoutFlippingBackAndForth() {
+        assertNull(Energy.decide(null, 1, 80, false))
+        assertEquals(Rest.Hot, Energy.decide(null, 3, 80, false))
+        assertEquals(Rest.Hot, Energy.decide(Rest.Hot, 2, 80, false)); assertNull(Energy.decide(Rest.Hot, 1, 80, false)); assertNull(Energy.decide(null, 2, 80, false))
+        assertEquals(Rest.LowBattery, Energy.decide(null, 0, 14, false)); assertEquals(Rest.LowBattery, Energy.decide(Rest.LowBattery, 0, 17, false))
+        assertNull(Energy.decide(Rest.LowBattery, 0, 20, false)); assertNull(Energy.decide(null, 0, 5, true))
+    }
+
     @Test fun codingMode() = all(Skill.SwitchMode(Mode.Coding), "coding mode")
 
     @Test fun speaksLengths() {

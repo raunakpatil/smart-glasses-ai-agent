@@ -18,7 +18,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,9 +48,14 @@ class CallService : Service() {
         super.onCreate()
         voice = PhoneVoice(this)
         getSystemService(AudioManager::class.java).addOnModeChangedListener(mainExecutor, modeListener)
-        app.watcher.onDone = { scope.launch { if (Status.phase.value == Phase.Watching) off() } }
-        awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hermesglasses:listening")
-        Status.phase.onEach { if (it != Phase.Off) getSystemService(NotificationManager::class.java).notify(ID, notification(it)) }.launchIn(scope)
+        app.watcher.onDone = { scope.launch { if (Status.phase.value == Phase.Watching) off() else keepAwake(Status.phase.value) } }
+        awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hermesglasses:listening").apply { setReferenceCounted(false) }
+        // Glasses put away or put on, heat and battery decide whether listening is worth its power.
+        combine(app.glasses.name.map { it != null }, app.energy.rest, app.settings.ear) { _, _, _ -> restReason() }.distinctUntilChanged().drop(1).onEach {
+            delay(2_000) // Bluetooth drops out for a moment now and then
+            if (call == null && !onPhone && app.settings.wake.value && restReason() != app.resting.value) listen()
+        }.launchIn(scope)
+        Status.phase.onEach { keepAwake(it); if (it != Phase.Off) getSystemService(NotificationManager::class.java).notify(ID, notification(it)) }.launchIn(scope)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -59,12 +68,10 @@ class CallService : Service() {
                     off()
                     return START_NOT_STICKY
                 }
-                awake?.acquire()
                 if (intent.action == TALK) talk(byVoice = false) else if (call == null) listen()
             }
             WATCH -> try {
                 startForeground(ID, notification(Status.phase.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-                awake?.acquire()
                 app.watcher.journal()
                 if (call == null && ear == null) rest()
             } catch (e: Exception) { off() }
@@ -84,6 +91,13 @@ class CallService : Service() {
             Status.phase(Phase.Preparing)
             delay(afterMs)
             if (onPhone) return@launch // picks up again when the phone call ends
+            val reason = restReason()
+            app.resting.value = reason
+            if (reason != null) {
+                Diag.log("resting: $reason")
+                Status.phase(Phase.Resting)
+                return@launch
+            }
             val onGlasses = app.settings.ear.value == Ear.Glasses
             if (onGlasses) {
                 route = AudioRoute(this@CallService, Status::log).also { it.start() }
@@ -99,6 +113,15 @@ class CallService : Service() {
                     scope.launch { if (call == null && app.settings.wake.value) listen(afterMs = 5_000) }
                 }).also { it.start() }
         }
+    }
+
+    private fun restReason(): Rest? = app.energy.rest.value
+        ?: Rest.NoGlasses.takeIf { app.settings.ear.value == Ear.Glasses && app.glasses.name.value == null }
+
+    /** The processor may only be kept awake while there is something to hear, say or look for. */
+    private fun keepAwake(phase: Phase) {
+        val needed = phase !in listOf(Phase.Off, Phase.Resting) || app.watcher.active
+        awake?.let { if (needed && !it.isHeld) it.acquire() else if (!needed && it.isHeld) it.release() }
     }
 
     private suspend fun stopEar() {
@@ -177,7 +200,8 @@ class CallService : Service() {
         route?.stop()
         voice?.close()
         scope.cancel()
-        awake?.let { while (it.isHeld) it.release() }
+        awake?.let { if (it.isHeld) it.release() }
+        app.resting.value = null
         Status.phase(Phase.Off)
         super.onDestroy()
     }
@@ -190,8 +214,8 @@ class CallService : Service() {
         fun action(label: String, name: String) = Notification.Action.Builder(null, label, PendingIntent.getService(this, name.hashCode(),
             Intent(this, CallService::class.java).setAction(name), PendingIntent.FLAG_IMMUTABLE)).build()
         return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentIntent(open).setOngoing(true)
-            .setContentTitle(if (inCall) "Talking to Kish" else if (phase == Phase.Watching) "Watching for you" else "Say \"${app.settings.phrase.value.label}\"")
-            .setContentText(if (inCall) "The microphone is on" else app.watcher.doing.value?.let { if (it == Watcher.JOURNAL) "Remembering what you see" else "Watching: $it" } ?: "Listening on this phone only")
+            .setContentTitle(if (inCall) "Talking to Kish" else if (phase == Phase.Watching) "Watching for you" else if (phase == Phase.Resting) "Hands-free is resting" else "Say \"${app.settings.phrase.value.label}\"")
+            .setContentText(if (inCall) "The microphone is on" else app.watcher.doing.value?.let { if (it == Watcher.JOURNAL) "Remembering what you see" else "Watching: $it" } ?: app.resting.value?.takeIf { phase == Phase.Resting }?.label ?: "Listening on this phone only")
             .addAction(if (inCall) action("Hang up", HANG_UP) else action("Talk", TALK))
             .addAction(action("Turn off", OFF)).build()
     }

@@ -51,6 +51,8 @@ class WakeWord(private val context: Context, private val phrase: WakePhrase, pri
             mic.startRecording()
             if (!stopped.get()) onReady()
             val buffer = ByteArray(CHUNK)
+            val gate = SoundGate()
+            val before = ArrayDeque<ByteArray>()
             val recording = testAudio?.inputStream()
             testAudio = null
             while (!stopped.get() && !woke) {
@@ -60,7 +62,20 @@ class WakeWord(private val context: Context, private val phrase: WakePhrase, pri
                     buffer.fill(0, maxOf(got, 0), buffer.size)
                 }
                 if (n < 0) throw IllegalStateException("The microphone stopped ($n).")
-                if (n > 0 && recognizer.acceptWaveForm(buffer, n)) woke = isWake(recognizer.result, phrase.word)
+                if (n == 0) continue
+                val step = gate.next(buffer, n)
+                if (step == SoundGate.Step.Quiet) {
+                    if (before.size == SoundGate.BEFORE) before.removeFirst()
+                    before.addLast(buffer.copyOf(n))
+                    continue
+                }
+                if (step == SoundGate.Step.Opens) {
+                    before.forEach { recognizer.acceptWaveForm(it, it.size) }
+                    before.clear()
+                }
+                if (recognizer.acceptWaveForm(buffer, n)) woke = isWake(recognizer.result, phrase.word)
+                else if (step == SoundGate.Step.Closes) woke = isWake(recognizer.finalResult, phrase.word)
+                if (step == SoundGate.Step.Closes) recognizer.reset()
             }
         } finally {
             runCatching { mic.stop() }

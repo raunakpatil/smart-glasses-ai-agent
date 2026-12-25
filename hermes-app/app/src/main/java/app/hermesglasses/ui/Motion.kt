@@ -14,6 +14,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -76,4 +79,27 @@ fun Modifier.reveal(index: Int = LocalRevealOrder.current?.let { o -> remember {
         val s = 0.97f + 0.03f * a.value
         scaleX = s; scaleY = s
     }
+}
+
+/** Whether decorative motion stands still because the phone is warm or saving battery. */
+val LocalCalm = compositionLocalOf { false }
+
+/**
+ * A value going round from 0 to [to] every [periodMs], for slow decoration. It moves 24 times a second, or [fps], instead of at the
+ * screen's own speed (120 on many phones), which looks the same for things this slow and costs a fraction of the power.
+ * Read the value while drawing, not while composing, so only the drawing repeats.
+ */
+@Composable
+fun rememberLoop(periodMs: Int, to: Float = 1f, fps: Int = 24): State<Float> {
+    val value = remember { mutableFloatStateOf(0f) }
+    val calm = LocalCalm.current
+    LaunchedEffect(periodMs, to, fps, calm) {
+        if (calm) return@LaunchedEffect
+        val start = withFrameMillis { it } - (value.floatValue / to * periodMs).toLong()
+        while (true) {
+            delay(1000L / fps - 4)
+            withFrameMillis { value.floatValue = ((it - start) % periodMs) / periodMs.toFloat() * to }
+        }
+    }
+    return value
 }

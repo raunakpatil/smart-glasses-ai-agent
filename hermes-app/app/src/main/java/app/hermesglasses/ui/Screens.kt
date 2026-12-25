@@ -1,5 +1,7 @@
 package app.hermesglasses.ui
 
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material3.IconButton
@@ -92,7 +94,7 @@ enum class VoiceStatus { Off, Starting, Waiting, Listening, Speaking }
 val Phase.voice get() = when (this) {
     Phase.Off, Phase.Ending -> VoiceStatus.Off
     Phase.Preparing, Phase.Connecting -> VoiceStatus.Starting
-    Phase.Waiting, Phase.Watching -> VoiceStatus.Waiting
+    Phase.Waiting, Phase.Watching, Phase.Resting -> VoiceStatus.Waiting
     Phase.Talking, Phase.Thinking -> VoiceStatus.Listening
     Phase.Speaking -> VoiceStatus.Speaking
 }
@@ -111,9 +113,12 @@ val Mode.icon: ImageVector get() = when (this) {
 
 @Composable
 fun KishUi(app: GlassesApp, screen: MainActivity, act: Actions) = KishTheme {
+    val calm by app.energy.calm.collectAsState()
+    androidx.compose.runtime.CompositionLocalProvider(LocalCalm provides calm) {
     val signedIn = remember(screen.version, screen.signInBusy) { app.hermes.signedIn }
     val ready by app.settings.ready.collectAsState()
     if (!signedIn || !ready) Onboarding(app, screen, act, signedIn) else KishApp(app, screen, act)
+    }
 }
 
 @Composable
@@ -199,8 +204,8 @@ private fun ListeningSection(app: GlassesApp, screen: MainActivity, act: Actions
         }
         HorizontalDivider(color = ink.line, modifier = Modifier.padding(vertical = 12.dp))
         SettingRow(Icons.Outlined.GraphicEq, "Wait with the glasses' mic",
-            if (ear == Ear.Glasses) "Works with the phone in your pocket, but music sounds worse and the glasses' battery drains faster."
-            else "Off: the phone's mic waits. Music sounds normal, but the phone can't be in your pocket.") {
+            if (ear == Ear.Glasses) "Works with the phone in your pocket, and rests while your glasses are off. Music sounds worse and the glasses drain faster."
+            else "Off: the phone's mic waits. Easiest on the glasses' battery and music sounds normal, but the phone can't be in your pocket.") {
             RSwitch(ear == Ear.Glasses, { app.settings.setEar(if (it) Ear.Glasses else Ear.Phone); act.relisten() })
         }
         if (!remember(screen.version) { screen.unrestricted }) {
@@ -452,6 +457,7 @@ fun HomeScreen(
     val phrase by app.settings.phrase.collectAsState()
     val wake by app.settings.wake.collectAsState()
     val link by app.link.collectAsState()
+    val resting by app.resting.collectAsState()
     val onTalk = { if (phase.inCall) act.hangUp() else act.talk() }
     val context = LocalContext.current
     val glassesBattery = remember(glassesName) { glassesName?.let { Battery.glasses(context)?.second } ?: -1 }
@@ -475,7 +481,7 @@ fun HomeScreen(
             MonoLabel(when (status) {
                 VoiceStatus.Off -> "Standby"
                 VoiceStatus.Starting -> "Starting"
-                VoiceStatus.Waiting -> "Waiting for its name"
+                VoiceStatus.Waiting -> if (phase == Phase.Resting) "Hands-free" else "Waiting for its name"
                 VoiceStatus.Listening -> "Listening"
                 VoiceStatus.Speaking -> "Speaking"
             }, icon = Icons.Outlined.GraphicEq, color = ink.onCard)
@@ -488,7 +494,7 @@ fun HomeScreen(
             val headline = when (status) {
                 VoiceStatus.Off -> greeting(name)
                 VoiceStatus.Starting -> "Getting ready"
-                VoiceStatus.Waiting -> "Say \"${phrase.label}\""
+                VoiceStatus.Waiting -> if (phase == Phase.Resting) "Resting" else if (phase == Phase.Watching) "Watching" else "Say \"${phrase.label}\""
                 VoiceStatus.Listening -> if (phase == Phase.Thinking) "Thinking" else "Listening"
                 VoiceStatus.Speaking -> "Speaking"
             }
@@ -504,7 +510,7 @@ fun HomeScreen(
                 text = when (status) {
                     VoiceStatus.Off -> if (phase == Phase.Ending) "Ending the call" else if (wake) "Tap to talk, or say \"${phrase.label}\"" else "Tap to talk. Turn on hands-free in Devices."
                     VoiceStatus.Starting -> if (phase == Phase.Connecting) "Connecting the voice. If Hermes was asleep, give it a minute" else "Turning the microphone on"
-                    VoiceStatus.Waiting -> "Kish wakes when you say its name"
+                    VoiceStatus.Waiting -> resting?.label?.takeIf { phase == Phase.Resting } ?: "Kish wakes when you say its name"
                     VoiceStatus.Listening -> when {
                         phase == Phase.Thinking -> "Asking Hermes"
                         glassesName != null -> "Through your glasses"
@@ -614,7 +620,7 @@ fun ChatLine(line: Line, newest: Boolean) {
 /** Kish's little avatar: a glowing magenta-violet orb; the newest reply's orb slowly turns. */
 @Composable
 fun KishOrb(live: Boolean, size: androidx.compose.ui.unit.Dp = 22.dp) {
-    val turn = if (live) rememberInfiniteTransition(label = "orb").animateFloat(0f, 360f, infiniteRepeatable(tween(6000, easing = androidx.compose.animation.core.LinearEasing)), label = "r").value else 0f
+    val turn = if (live) rememberLoop(6_000, 360f).value else 0f
     Box(Modifier.size(size).graphicsLayer { rotationZ = turn }.clip(CircleShape).background(
         Brush.sweepGradient(listOf(Glows.Magenta.core, Glows.Violet.core, Glows.Ice.core, Glows.Magenta.core)),
     ), contentAlignment = Alignment.Center) {
@@ -1228,6 +1234,8 @@ private fun buildBrain(): Pair<List<BrainPoint>, List<Pair<Int, Int>>> {
     return pts to set.toList()
 }
 
+private const val DEPTHS = 5
+
 /**
  * Kish's brain: a side-view brain drawn as a mesh of points and links (front on the left, the cerebellum tucked
  * under the back, the stem below), coloured by region and rocking gently in 3D. Some points hold memories. To recall
@@ -1259,9 +1267,12 @@ fun MemoryConstellation(count: Int, active: Int, modifier: Modifier = Modifier) 
         return path.reversed()
     }
 
-    val spin by rememberInfiniteTransition(label = "spin").animateFloat(
-        0f, (2 * Math.PI).toFloat(), infiniteRepeatable(tween(20000, easing = androidx.compose.animation.core.LinearEasing)), label = "a",
-    )
+    val spin by rememberLoop(20_000, (2 * Math.PI).toFloat())
+    val memories = remember(memoryNode) { memoryNode.toSet() }
+    val proj = remember { FloatArray(total * 3) }
+    val lines = remember { FloatArray(links.size * 4) }
+    val colours = remember { IntArray(total) { nodes[it].color.toArgb() } }
+    val paint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
     val target = if (active >= 0) memoryNode[active % memoryNode.size] else -1
     var path by remember { mutableStateOf(listOf<Int>()) }
     val travel = remember { Animatable(1f) }   // the spark's progress along the route
@@ -1280,7 +1291,7 @@ fun MemoryConstellation(count: Int, active: Int, modifier: Modifier = Modifier) 
         launch { trail.animateTo(0f, tween(900)) }
         arrive.animateTo(1f, tween(1400, easing = EaseOutSoft))
     }
-    val glow by rememberInfiniteTransition(label = "glow").animateFloat(0.7f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "g")
+    val glowing by rememberLoop(1_800)
 
     androidx.compose.foundation.Canvas(modifier) {
         val w = size.width
@@ -1290,23 +1301,37 @@ fun MemoryConstellation(count: Int, active: Int, modifier: Modifier = Modifier) 
         val cy = h * 0.56f
         // a full turn about the vertical axis every 20 s
         val yaw = spin
+        val glow = 0.85f - 0.15f * kotlin.math.cos(glowing * 2 * Math.PI.toFloat())
         val cosY = kotlin.math.cos(yaw); val sinY = kotlin.math.sin(yaw)
         val pitch = 0.22f // looking down a little, so the top of the brain shows as it turns
         val cosP = kotlin.math.cos(pitch); val sinP = kotlin.math.sin(pitch)
-        val proj = nodes.map { n ->
+        nodes.forEachIndexed { i, n ->
             val x1 = n.x * cosY + n.z * sinY
             val z1 = -n.x * sinY + n.z * cosY
             val y2 = n.y * cosP + z1 * sinP
             val z2 = -n.y * sinP + z1 * cosP
             val k = 1f / (2.8f - z2) * 2.8f
-            floatArrayOf(cx + x1 * sc * 1.12f * k, cy + y2 * sc * k, z2)
+            proj[i * 3] = cx + x1 * sc * 1.12f * k
+            proj[i * 3 + 1] = cy + y2 * sc * k
+            proj[i * 3 + 2] = z2
         }
-        fun at(n: Int) = Offset(proj[n][0], proj[n][1])
-        fun depth(n: Int) = ((proj[n][2] + 0.8f) / 1.6f).coerceIn(0f, 1f) // 0 = far, 1 = near
+        fun at(n: Int) = Offset(proj[n * 3], proj[n * 3 + 1])
+        fun depth(n: Int) = ((proj[n * 3 + 2] + 0.8f) / 1.6f).coerceIn(0f, 1f) // 0 = far, 1 = near
+        val canvas = drawContext.canvas.nativeCanvas
 
-        links.forEach { (a, b) ->
-            val d = (depth(a) + depth(b)) / 2
-            drawLine(Color(0xFF9DB4D8).copy(alpha = 0.04f + 0.12f * d), at(a), at(b), strokeWidth = (0.4f + 0.4f * d).dp.toPx())
+        // the links, in a few steps of depth, each step drawn in one go
+        for (step in 0 until DEPTHS) {
+            var used = 0
+            for (l in links.indices) {
+                val (a, b) = links[l]
+                val d = (depth(a) + depth(b)) / 2
+                if (minOf((d * DEPTHS).toInt(), DEPTHS - 1) != step) continue
+                lines[used++] = proj[a * 3]; lines[used++] = proj[a * 3 + 1]; lines[used++] = proj[b * 3]; lines[used++] = proj[b * 3 + 1]
+            }
+            val d = (step + 0.5f) / DEPTHS
+            paint.color = Color(0xFF9DB4D8).copy(alpha = 0.04f + 0.12f * d).toArgb()
+            paint.strokeWidth = (0.4f + 0.4f * d).dp.toPx()
+            canvas.drawLines(lines, 0, used, paint)
         }
         // the spark's trail along the route
         if (path.size > 1) {
@@ -1327,18 +1352,18 @@ fun MemoryConstellation(count: Int, active: Int, modifier: Modifier = Modifier) 
             }
         }
         // points, far ones first, in their region's colour
-        val memories = memoryNode.toSet()
-        (nodes.indices.filter { proj[it][2] < 0f } + nodes.indices.filter { proj[it][2] >= 0f }).forEach { n -> // far half first
-            val d = depth(n)
-            val p = at(n)
+        for (near in 0..1) for (n in nodes.indices) { // far half first
+            if ((proj[n * 3 + 2] >= 0f) != (near == 1)) continue
             if (n == lit && travel.value >= 1f) {
+                val p = at(n)
                 val g = arrive.value
                 val r = (10f + 14f * g).dp.toPx()
                 drawCircle(Brush.radialGradient(listOf(ink.tick.copy(alpha = 0.6f * g * glow), Color.Transparent), center = p, radius = r), r, p)
                 drawCircle(Color.White, (2.4f + 1.6f * g).dp.toPx(), p)
             } else {
-                val size = if (n in memories) 2.0f else 1.0f
-                drawCircle(nodes[n].color.copy(alpha = 0.35f + 0.6f * d), (size + 0.7f * d).dp.toPx(), p)
+                val d = depth(n)
+                paint.color = (colours[n] and 0xFFFFFF) or (((0.35f + 0.6f * d) * 255).toInt() shl 24)
+                canvas.drawCircle(proj[n * 3], proj[n * 3 + 1], ((if (n in memories) 2.0f else 1.0f) + 0.7f * d).dp.toPx(), paint)
             }
         }
     }
@@ -1388,9 +1413,7 @@ fun VoiceLine(status: VoiceStatus, modifier: Modifier = Modifier) {
         else -> 0.05f
     }, tween(700, easing = EaseOutSoft), label = "energy")
     val speed = if (status == VoiceStatus.Speaking) 900 else if (status == VoiceStatus.Listening) 1500 else 4200
-    val t by rememberInfiniteTransition(label = "line").animateFloat(
-        0f, (2 * Math.PI).toFloat(), infiniteRepeatable(tween(speed, easing = androidx.compose.animation.core.LinearEasing)), label = "t",
-    )
+    val t by rememberLoop(speed, (2 * Math.PI).toFloat(), fps = if (status == VoiceStatus.Speaking || status == VoiceStatus.Listening) 40 else 24)
     androidx.compose.foundation.Canvas(modifier) {
         val w = size.width
         val mid = size.height / 2

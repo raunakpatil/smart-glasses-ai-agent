@@ -80,8 +80,9 @@ jobs:
   emulator:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     permissions:
+      actions: read # reads the last release build, to compare its power use
       contents: write # puts the finished app and the pictures on the "builds" branch
     steps:
       - uses: actions/checkout@v4
@@ -89,6 +90,9 @@ jobs:
         with: { python-version: "3.12" }
       - uses: actions/download-artifact@v4
         with: { name: apks, path: apks }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: apks, path: before, run-id: 51695138300, github-token: "${{ github.token }}" }
       - run: |
           pip install -q aiohttp aiortc
           sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg
@@ -101,11 +105,11 @@ jobs:
           arch: x86_64
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none
-          script: hermes-app/tools/e2e/emulator.sh "$GITHUB_WORKSPACE/out" "$GITHUB_WORKSPACE/apks/emulator.apk"
+          script: hermes-app/tools/e2e/emulator.sh "$GITHUB_WORKSPACE/out" "$GITHUB_WORKSPACE/apks/emulator.apk" "$GITHUB_WORKSPACE/before/emulator.apk"
       - name: Publish the app and the pictures
         if: always()
         run: |
-          cat out/results.txt out/crash.txt; echo ---- ; tail -40 out/voice.log; echo ----; cat out/app.log
+          cat out/results.txt out/power.txt out/crash.txt; echo ---- ; tail -40 out/voice.log; echo ----; cat out/app.log
           cp apks/Kish.apk out/
           (cd pc-helper && zip -qr ../out/Kish-for-PC.zip .)
           cd out && git init -q -b builds && git add -A

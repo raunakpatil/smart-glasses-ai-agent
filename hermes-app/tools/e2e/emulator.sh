@@ -9,6 +9,36 @@ await() { for _ in $(seq "$2"); do [ "$(phase)" = "phase: $1" ] && { say "PASS r
 open() { adb shell am start -W -n $pkg/.MainActivity "$@" >/dev/null; sleep 3; }
 
 nohup python3 "$here/voice.py" "$out/results.txt" > "$out/voice.log" 2>&1 & voice=$!
+
+# Processor time the app uses, in seconds per minute, in the version before ($3) and this one.
+cpu() { p=$(adb shell pidof $pkg | tr -d '\r'); adb shell cat /proc/$p/stat | awk '{print $14+$15}'; }
+measure() { a=$(cpu); sleep 40; b=$(cpu); python3 -c "print('POWER $1 $2: %.1f s of processor time a minute' % (($b-$a)/100*1.5))" | tee -a "$out/power.txt"; }
+espeak-ng -v en-gb -s 150 -w /tmp/t.wav "So we went down to the shops and then the weather turned, so I said to him let's just wait here for a while and see what happens. $(printf 'And after that we talked about the cricket and who might win this summer. %.0s' $(seq 14))"
+ffmpeg -v error -y -i /tmp/t.wav -t 60 -ar 16000 -ac 1 -f s16le /tmp/talk.raw
+for v in before now; do
+  apk=$2; [ $v = before ] && apk=$3
+  [ -f "$apk" ] || continue
+  adb install -r "$apk" >/dev/null || continue
+  for p in RECORD_AUDIO BLUETOOTH_CONNECT BLUETOOTH_SCAN POST_NOTIFICATIONS; do adb shell pm grant $pkg android.permission.$p; done
+  open --es preview http://10.0.2.2:9130; sleep 12; measure $v "app open"
+  adb shell am force-stop $pkg
+  open --es preview http://10.0.2.2:9130 --ez wake true --es ear Phone; sleep 12
+  adb shell input keyevent KEYCODE_HOME; adb shell input keyevent KEYCODE_SLEEP; sleep 5; measure $v "waiting in a quiet room, screen off"
+  adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard
+  adb push /tmp/talk.raw /data/local/tmp/ >/dev/null; adb shell "run-as $pkg cp /data/local/tmp/talk.raw files/"
+  open --es hear talk.raw; adb shell input keyevent KEYCODE_HOME; adb shell input keyevent KEYCODE_SLEEP; sleep 3; measure $v "waiting while people talk nonstop, screen off"
+  adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard
+  adb shell am force-stop $pkg
+  if [ $v = now ]; then
+    open --es preview http://10.0.2.2:9130 --ez wake true --es ear Glasses; sleep 6; shot 9-resting
+    adb shell input keyevent KEYCODE_HOME; adb shell input keyevent KEYCODE_SLEEP; sleep 5; measure $v "resting, glasses off"
+    adb logcat -d -s HermesGlasses:I | grep -q "resting: NoGlasses" && say "PASS rests without glasses" || { say "FAIL doesn't rest without glasses"; ok=1; }
+    adb shell dumpsys power | grep -q "hermesglasses:listening" && { say "FAIL keeps the phone awake while resting"; ok=1; } || say "PASS lets the phone sleep while resting"
+    adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard
+  fi
+  adb uninstall $pkg >/dev/null
+done
+
 adb install -r "$2" || exit 1
 adb logcat -c
 open; shot 1-sign-in
@@ -19,7 +49,7 @@ adb shell input swipe 500 1700 500 300 300; sleep 2; shot 2b-home-lower
 for tab in Modes Memory Devices Keys; do adb shell am force-stop $pkg; open --es preview http://10.0.2.2:9130 --es tab $tab; sleep 2; shot 3-$tab
   adb shell input swipe 500 1700 500 300 300; sleep 2; shot 3-$tab-lower; done
 adb shell input swipe 500 1700 500 100 200; adb shell am force-stop $pkg
-open --es preview http://10.0.2.2:9130 --ez wake true
+open --es preview http://10.0.2.2:9130 --ez wake true --es ear Phone
 await Waiting 60; shot 6-waiting
 ffmpeg -v error -y -f lavfi -i "testsrc2=size=504x896:rate=24:duration=20" -c:v libx265 -x265-params log-level=error -tag:v hvc1 -pix_fmt yuv420p /tmp/feed.mp4
 ffmpeg -v error -y -f lavfi -i "smptebars=size=1080x1440" -frames:v 1 /tmp/photo.png

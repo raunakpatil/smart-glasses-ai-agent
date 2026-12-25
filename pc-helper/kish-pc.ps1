@@ -44,7 +44,7 @@ public static class KishWin {
         return found;
     }
     public static List<long> Windows(int[] pids) {
-        var want = new HashSet<int>(pids); var found = new List<long>();
+        var want = new HashSet<int>(pids ?? new int[0]); var found = new List<long>();
         WinProc each = delegate(IntPtr h, IntPtr l) {
             uint pid; GetWindowThreadProcessId(h, out pid);
             if (want.Contains((int)pid) && IsWindowVisible(h) && GetWindowTextLengthW(h) > 0) found.Add(h.ToInt64());
@@ -127,7 +127,7 @@ function Open-Page([string]$url, [string]$screen) {
     if (-not $browser) { Start-Process $clean; return @{ done = 'opened'; placed = $false } }
     $name = [IO.Path]::GetFileNameWithoutExtension($browser)
     function Pids { return [int[]]@(Get-Process -Name $name -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) }
-    $before = [KishWin]::Windows((Pids))
+    $before = @([KishWin]::Windows((Pids)))
     Start-Process -FilePath $browser -ArgumentList '--new-window', "`"$clean`""
     $window = 0
     for ($i = 0; $i -lt 40 -and -not $window; $i++) {

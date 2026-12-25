@@ -32,6 +32,7 @@ class Jobs(private val app: GlassesApp, private val ask: suspend (String, ByteAr
     /** Deals with the reply to "Send it?". Null when the user has moved on to something else. */
     suspend fun reply(said: String): String? {
         val p = pending?.takeIf { waitingForYes } ?: return null
+        if (said.isBlank()) return null // silence is neither a yes nor a change of subject
         val answer = Skills.yesNo(said)
         if (answer == false) { pending = null; return "Okay, I won't." }
         return when (p) {

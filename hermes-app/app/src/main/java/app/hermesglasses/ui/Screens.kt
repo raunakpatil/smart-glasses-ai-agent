@@ -1481,7 +1481,7 @@ private class Errand(val icon: ImageVector, val title: String, val say: String, 
 private val ERRANDS = listOf(
     Errand(Icons.Outlined.Phone, "It makes the call", "\u201cCall the dentist.\u201d", "Asks you first"),
     Errand(Icons.Outlined.ChatBubbleOutline, "It says it for you", "\u201cTell the landlord rent's two days late. Be nice.\u201d", "Reads it back"),
-    Errand(Icons.Outlined.Train, "It finds the trip", "\u201cBook the 7 am to Mumbai tomorrow.\u201d", "You pay on your phone"),
+    Errand(Icons.Outlined.Train, "It finds the trip", "\u201cBook the 7 am to Mumbai tomorrow.\u201d", "Finish on phone"),
     Errand(Icons.Outlined.MusicNote, "It names the song", "\u201cWhat's this song?\u201d", "Listens 8 seconds"),
     Errand(Icons.Outlined.Visibility, "It watches for you", "\u201cTell me when my bus shows up.\u201d", "For 20 minutes"),
     Errand(Icons.Outlined.VpnKey, "It remembers what you saw", "\u201cWhere did I leave my keys?\u201d", "From your glasses"),

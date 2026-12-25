@@ -2,6 +2,8 @@ package app.hermesglasses.watch
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.outlined.RemoveRedEye
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +55,7 @@ import androidx.wear.compose.foundation.rememberSwipeToDismissBoxState
 import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Scaffold
 import androidx.wear.compose.material.TimeText
+import androidx.wear.compose.material.scrollAway
 import app.hermesglasses.wrist.WristAsk
 import app.hermesglasses.wrist.WristCard
 import app.hermesglasses.wrist.WristDo.Act
@@ -91,9 +95,13 @@ fun KishOnWatch(watch: MainActivity) {
 
 /** A list that turns with the bezel, with the time on top. */
 @Composable
-private fun Page(top: Int = 34, spacing: Int = 8, content: ScalingLazyListScope.() -> Unit) {
+private fun Page(top: Int = 34, spacing: Int = 8, glow: Glow? = null, content: ScalingLazyListScope.() -> Unit) {
     val list = rememberScalingLazyListState(initialCenterItemIndex = 0)
-    Scaffold(timeText = { TimeText() }, positionIndicator = { PositionIndicator(list) }) {
+    // The light belongs to the front page: it fades as the list moves on.
+    val shown by remember { derivedStateOf { if (list.centerItemIndex == 0) 0.6f else 0.2f } }
+    val light by animateFloatAsState(shown, tween(300), label = "light")
+    Scaffold(if (glow != null) Modifier.glow(glow, light, { w, h -> Offset(w * 0.5f, h * 1.04f) }, 0.72f) else Modifier,
+        timeText = { TimeText(Modifier.scrollAway(list)) }, positionIndicator = { PositionIndicator(list) }) {
         ScalingLazyColumn(Modifier.fillMaxSize(), state = list, autoCentering = null, verticalArrangement = Arrangement.spacedBy(spacing.dp),
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = top.dp, bottom = 44.dp), content = content)
     }
@@ -109,7 +117,7 @@ private fun energy(s: WristState) = when { s.phase == "Speaking" -> 1f; s.inCall
 @Composable
 private fun Home(watch: MainActivity, s: WristState, found: Boolean, lost: Boolean) {
     val screen = LocalConfiguration.current.screenHeightDp
-    Page(top = 0) {
+    Page(top = 0, glow = if (!s.inCall) Glow.Violet else if (s.phase == "Speaking") Glow.Violet else Glow.Magenta) {
         item { if (s.inCall) InCall(watch, s, screen) else Front(watch, s, found, lost, screen) }
         s.cards.firstOrNull()?.ask?.let { item { CardRow(watch, s.cards.first()) } }
         if (s.timers.isNotEmpty()) item { Timers(watch, s) }
@@ -125,8 +133,8 @@ private fun Home(watch: MainActivity, s: WristState, found: Boolean, lost: Boole
         if (found) item { Pill("Mode: ${s.mode}", { watch.page = Page.Modes }) }
         item {
             Card(onClick = { watch.setTalkWhenOpened(!watch.talkOnOpen) }) {
-                Words("Talk as soon as it opens: ${if (watch.talkOnOpen) "on" else "off"}", 14.sp, Modifier.fillMaxWidth(), weight = Weight.Medium)
-                Words("Good with a double press of the Home key", 12.sp, Modifier.fillMaxWidth(), color = Ink.text2)
+                Words("Talk on opening: ${if (watch.talkOnOpen) "on" else "off"}", 14.sp, Modifier.fillMaxWidth(), weight = Weight.Medium)
+                Words("For a double press of the Home key", 12.sp, Modifier.fillMaxWidth(), color = Ink.text2)
             }
         }
     }
@@ -134,7 +142,7 @@ private fun Home(watch: MainActivity, s: WristState, found: Boolean, lost: Boole
 
 @Composable
 private fun Front(watch: MainActivity, s: WristState, found: Boolean, lost: Boolean, screen: Int) = Column(
-    Modifier.fillMaxWidth().height((screen - 14).dp).glow(Glow.Violet, 0.55f, { w, h -> Offset(w * 0.5f, h * 1.02f) }, 0.75f),
+    Modifier.fillMaxWidth().height((screen - 14).dp),
     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
     val ready = found && !lost
     Spacer(Modifier.height(18.dp))
@@ -160,7 +168,7 @@ private fun Front(watch: MainActivity, s: WristState, found: Boolean, lost: Bool
 
 @Composable
 private fun InCall(watch: MainActivity, s: WristState, screen: Int) = Column(
-    Modifier.fillMaxWidth().height((screen - 14).dp).glow(if (s.phase == "Speaking") Glow.Violet else Glow.Magenta, 0.6f, { w, h -> Offset(w * 0.5f, h * 1.02f) }, 0.75f),
+    Modifier.fillMaxWidth().height((screen - 14).dp),
     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
     Spacer(Modifier.height(22.dp))
     Words(title(s), 22.sp, weight = Weight.Light)

@@ -34,7 +34,8 @@ adb -s emulator-5554 forward tcp:8796 tcp:8796
 logs() { $P logcat -d -s HermesGlasses:I; }
 waitlog() { for _ in $(seq "$2"); do logs | grep -q "$1" && return 0; sleep 1; done; return 1; }
 $P shell input keyevent KEYCODE_HOME; $P shell am start -W -n $pkg/.MainActivity >/dev/null; waitlog "phase: Ready" 20 && pass "phone stays ready for the watch" || fail "phone not ready for the watch"
-$P shell input keyevent KEYCODE_HOME; $P shell input keyevent KEYCODE_SLEEP
+$P shell input keyevent KEYCODE_HOME; $P shell input keyevent KEYCODE_SLEEP; sleep 5
+$P shell dumpsys power | grep -q "PARTIAL_WAKE_LOCK.*hermesglasses" && fail "keeps the phone awake while ready" || pass "the phone sleeps while ready"
 
 $W install -r "$3" >/dev/null && pass "watch app installs" || fail "watch app doesn't install"
 $W shell pm grant $pkg android.permission.POST_NOTIFICATIONS
@@ -73,6 +74,10 @@ $W shell input keyevent KEYCODE_HOME; sleep 22
 $W shell dumpsys notification --noredact | grep -q "timer has finished" && pass "the wrist buzzes when Kish isn't open" || fail "no alert on the watch"; shot 11-alert
 $W shell am broadcast -a com.google.android.wearable.app.DEBUG_SURFACE --es operation add-tile --ecn component $pkg/$pkg.watch.TalkTile; sleep 4
 $W shell am broadcast -a com.google.android.wearable.app.DEBUG_SYSUI --es operation show-tile --ei index 0; sleep 6; shot 12-tile
+$W shell am force-stop $pkg; $W shell wm size 432x432; sleep 3 # the 40 mm watch
+$W shell am start -n $pkg/$pkg.watch.TestPhoneActivity >/dev/null; sleep 2; $W shell am start -W -n $pkg/$pkg.watch.MainActivity >/dev/null; sleep 4; shot 13-small-home
+$W shell input swipe 216 330 216 60 300; $W shell input swipe 216 330 216 60 300; $W shell input swipe 216 330 216 60 300; sleep 1; shot 13b-small-end
+quiet "Text the landlord that rent is late"; sees "Text Ravi Landlord?" "fits the 40 mm watch" 20; shot 14-small-text; tap Cancel 400
 for d in "$P" "$W"; do $d logcat -d | grep -E "FATAL EXCEPTION|Fatal signal" -A25 | grep -A25 -i hermesglasses; done > "$out/crash.txt"
 [ -s "$out/crash.txt" ] && fail "an app crashed" || pass "no crashes on either"
 logs | tail -150 > "$out/app.log"; $W logcat -d | grep -i "hermesglasses\|TileService" | tail -60 >> "$out/app.log"

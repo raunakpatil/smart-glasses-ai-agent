@@ -12,6 +12,8 @@ Say "Hey Kish", ask, and hear the answer. No server of ours in between: the phon
   your phone to pay, names the song that's playing, watches for your bus, and remembers where you left your keys.
 - **Screens.** Plays and shows things on your Windows laptop, your monitor or both ([Kish for PC](../pc-helper)), on an Android
   TV or Google TV, and switches the TV to your console.
+- **On the watch.** Answers land on a Galaxy Watch or other Wear OS watch, with a talk button, quiet questions, and Send or Cancel for
+  calls and texts ([how to install](../watch-installer)).
 - **On the phone.** Timers, music and directions.
 - **Your model.** Pick any model your Hermes offers, only for Kish.
 - **Languages.** Bengaluru mix (Kannada + English), Kannada, English, Hindi + English, or whatever you speak.
@@ -29,13 +31,14 @@ doesn't let an app start the microphone by itself.
 ## What it can and can't do by voice
 
 Hermes gets web search and its own memory only: it can't run commands or open files. Calls and texts are made by the phone and only
-after you say yes to the exact person and words. Kish doesn't pay for or confirm bookings, and can't make emergency calls.
+after you say yes (or tap Send or Call on the watch) to the exact person and words. Kish doesn't pay for or confirm bookings, and can't make emergency calls.
 What you saw is kept as words, encrypted on the phone, and never as photos. The sign-in is encrypted on the phone; conversations aren't saved by the app.
 
 ## How it's tested
 
 Every push runs `.github/workflows/hermes-app.yml`: the app's client against a real Hermes, then the whole app on an
 Android emulator, which hears the wake phrase from a recording and holds a real WebRTC call with a scripted voice
-(`tools/e2e`). Not covered: real glasses, Bluetooth sound, the glasses' camera, and a real TV.
+(`tools/e2e`). The watch app runs on a simulated watch next to the simulated phone, over a plain
+connection. Not covered: a real watch and Google's phone-to-watch link, real glasses, Bluetooth sound, the glasses' camera, and a real TV.
 
 The screens, glasses camera and TV remote come from Ronie in this repository (MIT). The voice messages follow Hermes Agent (MIT).

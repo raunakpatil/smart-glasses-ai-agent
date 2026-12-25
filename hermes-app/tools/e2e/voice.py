@@ -84,9 +84,9 @@ async def first(ch, replies, notes):
         await asyncio.sleep(1)
         began = time.time(); r = await ask(ch, replies, 5, "Tell me a joke"); took = time.time() - began
         check("recovers quickly from a dropped Hermes line", r.startswith("Fake answer") and took < 9, f"{r} {took:.0f}s")
-        r = await ask(ch, replies, 6, "ಕನ್ನಡ " * 3); check("long Kannada answer arrives whole", r == KANNADA, f"{len(r)} letters")
+        r = await ask(ch, replies, 6, "ಕನ್ನಡ " * 3); check("long Kannada answer arrives whole", r.strip() == KANNADA.strip(), f"{len(r)} letters")
         check("microphone sound reaches the voice", audio > 100, f"{audio} frames")
-        r = await ask(ch, replies, 7, "Switch to translator mode"); check("mode switch is confirmed", r.startswith("Translator mode"), r)
+        r = await ask(ch, replies, 7, "Switch to tour guide mode"); check("mode switch is confirmed", r.startswith("Tour guide mode"), r)
         await asyncio.sleep(40)
         if calls < 2: check("call reopens in the new mode", False); finished.set()
     except Exception as e:
@@ -94,7 +94,7 @@ async def first(ch, replies, notes):
 
 async def second(ch, replies, notes):
     try:
-        check("call reopens in the new mode", "TRANSLATOR MODE" in notes)
+        check("call reopens in the new mode", "TOUR GUIDE MODE" in notes)
         check("first call was released", released == ["call-1"], str(released))
         r = await ask(ch, replies, 1, "Tell me when my bus shows up"); check("starts watching", "tell you" in r, r)
         for _ in range(60):

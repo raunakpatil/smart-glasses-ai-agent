@@ -8,7 +8,12 @@ Say "Hey Kish", ask, and hear the answer. No server of ours in between: the phon
 - **It sees what you see.** "What am I looking at?", "read this", "idu enu?" take a photo with the glasses and ask Hermes.
 - **Modes.** Translator, game, cooking, interview practice, coding, workout, tour guide, focus.
 - **Memory.** See, correct and delete what Hermes remembers about you.
-- **On the phone.** Timers, music, directions, and an Android TV or Google TV remote.
+- **Errands.** Calls and texts your contacts after reading back who and what, finds trips and bookings and leaves the page on
+  your phone to pay, names the song that's playing, watches for your bus, and remembers where you left your keys.
+- **Screens.** Plays and shows things on your Windows laptop, your monitor or both ([Kish for PC](../pc-helper)), on an Android
+  TV or Google TV, and switches the TV to your console.
+- **On the phone.** Timers, music and directions.
+- **Your model.** Pick any model your Hermes offers, only for Kish.
 - **Languages.** Bengaluru mix (Kannada + English), Kannada, English, Hindi + English, or whatever you speak.
 
 ## Install
@@ -23,8 +28,9 @@ doesn't let an app start the microphone by itself.
 
 ## What it can and can't do by voice
 
-Voice questions get web search and Hermes's memory only. They can't run commands, open files or send messages, so a
-misheard word can't do damage. The sign-in is encrypted on the phone; conversations aren't saved by the app.
+Hermes gets web search and its own memory only: it can't run commands or open files. Calls and texts are made by the phone and only
+after you say yes to the exact person and words. Kish doesn't pay for or confirm bookings, and can't make emergency calls.
+What you saw is kept as words, encrypted on the phone, and never as photos. The sign-in is encrypted on the phone; conversations aren't saved by the app.
 
 ## How it's tested
 

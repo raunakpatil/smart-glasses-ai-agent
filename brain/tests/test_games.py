@@ -1,5 +1,6 @@
-import pytest
 import chess
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from conftest import FakeKeys, FakeProvider
@@ -16,6 +17,28 @@ from ronie_brain.games import (
 )
 from ronie_brain.memory import Memory
 from ronie_brain.tools import Tools
+
+
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+
+
+def _lichess(monkeypatch, handler):
+    """Answer the chess engine's Lichess cloud-eval calls with `handler`, so no test uses the network."""
+    from ronie_brain import games
+
+    monkeypatch.setattr(games.httpx, "AsyncClient",
+                        lambda **kw: _REAL_ASYNC_CLIENT(transport=httpx.MockTransport(handler), **kw))
+
+
+def _offline(request):
+    raise httpx.ConnectError("offline in tests", request=request)
+
+
+@pytest.fixture(autouse=True)
+def _lichess_offline(monkeypatch):
+    """By default Lichess is unreachable, so every game test gives the same answer with or without
+    internet. Tests of the cloud answer itself swap in a recorded response."""
+    _lichess(monkeypatch, _offline)
 
 
 # ----------------- Chess Tests -----------------
@@ -84,12 +107,38 @@ def test_chess_engine_styles():
 
 
 @pytest.mark.asyncio
-async def test_chess_engine_evaluate_best_move():
-    engine = ChessEngine()
-    best = await engine.evaluate_best_move()
-    assert "best_move_san" in best
-    assert "spoken" in best
-    assert "fen" in best
+async def test_chess_engine_uses_the_cloud_engine_answer(monkeypatch):
+    # A recorded Lichess cloud-eval answer for the starting position
+    seen = []
+
+    def handler(request):
+        seen.append(request.url)
+        return httpx.Response(200, json={"fen": request.url.params["fen"], "knodes": 129088, "depth": 46,
+                                         "pvs": [{"moves": "e2e4 c7c5 g1f3 d7d6", "cp": 18}]})
+
+    _lichess(monkeypatch, handler)
+    best = await ChessEngine().evaluate_best_move()
+    assert seen and seen[0].host == "lichess.org"
+    assert best["source"] == "stockfish_cloud"
+    assert best["best_move_san"] == "e4" and best["eval"] == "+0.2" and best["depth"] == 46
+    assert best["spoken"] and best["spoken_hi"] and best["fen"] == chess.STARTING_FEN
+
+
+@pytest.mark.asyncio
+async def test_chess_engine_falls_back_when_the_cloud_is_unreachable(monkeypatch):
+    _lichess(monkeypatch, _offline)
+    best = await ChessEngine().evaluate_best_move()
+    assert best.get("source") != "stockfish_cloud"
+    assert "best_move_san" in best and "spoken" in best and "fen" in best
+    assert chess.Move.from_uci(best["best_move_uci"]) in chess.Board().legal_moves
+
+
+@pytest.mark.asyncio
+async def test_chess_engine_ignores_an_illegal_cloud_move(monkeypatch):
+    _lichess(monkeypatch, lambda request: httpx.Response(200, json={"pvs": [{"moves": "e2e5", "cp": 30}]}))
+    best = await ChessEngine().evaluate_best_move()
+    assert best.get("source") != "stockfish_cloud"
+    assert chess.Move.from_uci(best["best_move_uci"]) in chess.Board().legal_moves
 
 
 # ----------------- Poker Tests -----------------

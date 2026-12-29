@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 
 import pytest
 
@@ -16,6 +17,11 @@ class FakeRun:
         self.calls.append(args)
         out = json.dumps(self.apps) if "Get-StartApps" in " ".join(args) else ""
         return subprocess.CompletedProcess(args, 0, stdout=out, stderr="")
+
+
+# Opening apps by name reads the Windows Start menu (Get-StartApps) and the App Paths registry, and
+# browsers are found the same way, so these tests run on Windows, where the laptop companion runs.
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="the laptop's app launcher is Windows-only")
 
 
 @pytest.fixture
@@ -38,6 +44,7 @@ def test_laptop_opens_sites_addresses_and_searches(laptop):
     assert laptop.open("something unheard of", "")["url"].startswith("https://www.google.com/search?q=")
 
 
+@windows_only
 def test_laptop_opens_apps_by_spoken_name(laptop):
     assert laptop.open("vs code", "app") == {"done": "Opened visual studio code"}
     assert laptop.run.calls[-1] == ["explorer.exe", "shell:AppsFolder\\Microsoft.VisualStudioCode"]
@@ -222,6 +229,7 @@ async def test_tv_switches_to_the_playstation(settings):
         await tv.control("switch_input", "Xbox")
 
 
+@windows_only
 def test_laptop_plays_youtube_and_uses_the_chosen_browser(laptop):
     launched = []
     laptop._launch = launched.append
@@ -235,6 +243,7 @@ def test_laptop_plays_youtube_and_uses_the_chosen_browser(laptop):
     assert laptop.opened[-1].startswith("https://www.youtube.com/results")  # default browser when none is chosen
 
 
+@windows_only
 def test_claude_code_opens_claude_not_vs_code():
     run = FakeRun([{"Name": "Claude", "AppID": "Claude_x!Claude"}, {"Name": "Visual Studio Code", "AppID": "VSCode"}])
     lap = Laptop(opener=lambda t: None, runner=run)

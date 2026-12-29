@@ -9,6 +9,8 @@
   <a href="mailto:raunakpatil15@gmail.com"><img src="https://img.shields.io/badge/Email-EA4335?style=for-the-badge&logo=gmail&logoColor=white" alt="Email"></a>
 </p>
 
+<p align="center"><a href="https://github.com/raunakpatil/smart-glasses-ai-agent/actions/workflows/tests.yml"><img src="https://github.com/raunakpatil/smart-glasses-ai-agent/actions/workflows/tests.yml/badge.svg" alt="Tests"></a></p>
+
 <h1 align="center">Smart Glasses AI Agent</h1>
 
 <p align="center"><b>Your Ray-Ban Metas. Finally smart.</b></p>
@@ -183,6 +185,6 @@ The full guide is in **[docs/SETUP.md](docs/SETUP.md)**.
 
 ## Contributing
 
-Issues and pull requests are welcome. Run the brain tests with `pytest` in `brain/`.
+Issues and pull requests are welcome. Run the tests with `python -m pytest -q` in `brain/` and in `pc-companion/`. They need no API keys, devices or internet. GitHub runs them on Windows and Linux for every push and pull request, and builds the Android app too. The tests for opening laptop apps by name run on Windows only, because they read the Windows Start menu.
 
 Fonts: Inter Tight and JetBrains Mono, under the SIL Open Font License (see `android-app/fonts-license/`). MIT licensed, see [LICENSE](LICENSE).
